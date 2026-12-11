@@ -105,6 +105,10 @@ async function buildAll() {
     copyFileSync(join(root, "electron/webview-preload.cjs"), join(root, "dist/electron/webview-preload.cjs"));
     // (The app icon: assets/buche.svg, rasterized by hand into buche.png; nativeImage reads SVG only on Linux.)
     copyFileSync(join(root, "assets/buche.png"), join(root, "dist/electron/buche.png"));
+    // (The packaged app's manifest: electron-builder packages dist/ as is (electron-builder.yml).)
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+    const manifest = { name: "buche", productName: "Buche", version: pkg.version, description: pkg.description, author: "Olivier Breuleux", main: "electron/main.cjs" };
+    writeFileSync(join(root, "dist/package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
 await buildAll();

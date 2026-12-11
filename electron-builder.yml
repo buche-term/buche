@@ -1,0 +1,51 @@
+# Packaging (`npm run package`): dist/, made by the build, is the whole app (self-contained: the
+# page, the session daemon, electron/main.cjs, no node_modules), wrapped for macOS and Linux into
+# release/.
+#
+#   npm run package               # this machine's platform
+#   npm run package -- --mac      # or --linux; both work from macOS
+#   npm run package -- --linux --arm64
+appId: quebec.mila.buche
+productName: Buche
+copyright: Copyright © Olivier Breuleux
+electronVersion: 41.10.7
+directories:
+  app: dist
+  output: release
+  buildResources: assets
+# The bundle has no dependencies to install or rebuild.
+npmRebuild: false
+nodeGypRebuild: false
+asar: true
+# Everything is already bundled: keep the project's own dependencies, which electron-builder would
+# otherwise add, out.
+files:
+  - "**/*"
+  - "!node_modules{,/**/*}"
+# The session daemon (dist/session.mjs) runs in its own process, Electron as Node, which loads it
+# from the disk.
+asarUnpack:
+  - session.mjs
+
+mac:
+  target: [dmg, zip]
+  icon: assets/buche.png
+  category: public.app-category.developer-tools
+  # Ad-hoc signed ("-": no Apple account needed). Left unsigned, the bundle keeps Electron's own
+  # signature, which no longer matches it: macOS on Apple Silicon then calls the app "damaged".
+  # Ad-hoc signed, a downloaded copy is only "from an unidentified developer" (System Settings >
+  # Privacy & Security > Open Anyway). A Developer ID (and notarization) removes that warning too.
+  identity: "-"
+  # Needed for notarization only; with an ad-hoc signature it would stop the app's own frameworks
+  # from loading (library validation).
+  hardenedRuntime: false
+
+linux:
+  target: [AppImage, tar.gz]
+  icon: assets/buche.png
+  executableName: buche
+  category: Development
+  synopsis: A terminal whose interface is drawn by programs
+  desktop:
+    entry:
+      StartupWMClass: Buche

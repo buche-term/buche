@@ -11,8 +11,11 @@
 //   buche --shutdown NAME [--shutdown NAME ...]  end sessions: their shells (and what they run),
 //                                                their servers; their windows close
 //
-// The shell: -c, else $BUCHE_SHELL, else `cq` (coquille, on PATH). The build (dist/) is made
-// first if the sources are newer.
+//   --update                                     look for a newer release of the configured shell
+//
+// The shell: -c, else $BUCHE_SHELL, else the configuration's (~/.config/buche/config.yaml, see
+// src/server/config.ts: a command, or a GitHub repository whose release is installed). The build
+// (dist/) is made first if the sources are newer.
 
 import { spawn, spawnSync } from "node:child_process";
 import { readdirSync, statSync } from "node:fs";
@@ -29,6 +32,7 @@ const { values } = parseArgs({
         web: { type: "boolean" },
         port: { type: "string", short: "p" },
         devtools: { type: "boolean" },
+        update: { type: "boolean" },
         session: { type: "string", short: "s" },
         sessions: { type: "boolean" },
         shutdown: { type: "string", multiple: true },
@@ -36,7 +40,7 @@ const { values } = parseArgs({
     },
 });
 if (values.help) {
-    console.log("usage: buche [-s SESSION] [-c COMMAND] [-d DIR] [--devtools] | buche --web [-s SESSION] [-c COMMAND] [-d DIR] [--port N] | buche --sessions | buche --shutdown NAME...");
+    console.log("usage: buche [-s SESSION] [-c COMMAND] [-d DIR] [--devtools] [--update] | buche --web [-s SESSION] [-c COMMAND] [-d DIR] [--port N] | buche --sessions | buche --shutdown NAME...");
     process.exit(0);
 }
 
@@ -88,12 +92,13 @@ if (values.web) {
     if (values.command) args.push("-c", values.command);
     if (values.port) args.push("--port", values.port);
     if (values.session) args.push("--session", values.session);
+    if (values.update) args.push("--update");
     spawn(process.execPath, args, { stdio: "inherit" }).on("exit", (code) => process.exit(code ?? 0));
 } else {
     const electron = createRequire(import.meta.url)(join(root, "node_modules/electron"));
     const env = {
         ...process.env,
-        BUCHE_ELECTRON: JSON.stringify({ cwd, devtools: !!values.devtools, ...(values.command ? { command: values.command } : {}), ...(values.session ? { session: values.session } : {}) }),
+        BUCHE_ELECTRON: JSON.stringify({ parent: process.pid, cwd, devtools: !!values.devtools, update: !!values.update, ...(values.command ? { command: values.command } : {}), ...(values.session ? { session: values.session } : {}) }),
     };
     delete env.ELECTRON_RUN_AS_NODE;
     spawn(electron, [join(root, "dist/electron/main.cjs")], { stdio: "inherit", env }).on("exit", (code) => process.exit(code ?? 0));

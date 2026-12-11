@@ -13,6 +13,7 @@ import { WebSocketServer } from "ws";
 import type { Link } from "./bridge.ts";
 import { LibClient, requestRange, serveRoot, TOKEN_HOST } from "./libraries.ts";
 import { openLink } from "./session.ts";
+import { shellCommand } from "./config.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -141,9 +142,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
             dir: { type: "string", short: "d" },
             session: { type: "string", short: "s" },
             open: { type: "boolean" },
+            update: { type: "boolean" },
         },
     });
-    const command = values.command ?? process.env.BUCHE_SHELL ?? "cq";
+    const command = await shellCommand({ ...(values.command ? { command: values.command } : {}), update: !!values.update });
     const { url } = await serve({ port: Number(values.port ?? 0), command, ...(values.dir ? { cwd: resolve(values.dir) } : {}), ...(values.session ? { session: values.session } : {}) });
     console.error(`buche: ${url} (shell: ${command}${values.session ? `, session ${values.session}` : ""})`);
     if (values.open) {

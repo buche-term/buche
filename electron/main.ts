@@ -5,11 +5,14 @@
 // Started by bin/buche: `electron dist/electron/main.cjs`, with the options in $BUCHE_ELECTRON
 // (JSON: {command, cwd, devtools, session}). Cmd+N opens another window, with another shell.
 
+import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { homedir, tmpdir, userInfo } from "node:os";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, session as sessions, webContents, type WebContents } from "electron";
 import type { Link } from "../src/server/bridge.ts";
+import { shellCommand } from "../src/server/config.ts";
 import { LibClient, requestRange, serveRoot, TOKEN_HOST } from "../src/server/libraries.ts";
 import { openLink } from "../src/server/session.ts";
 
@@ -19,6 +22,11 @@ interface Options {
     devtools?: boolean;
     /** A session to show (started if there is none): closing the window leaves it running. */
     session?: string;
+    /** Look for a newer release of the configuration's shell (src/server/config.ts). */
+    update?: boolean;
+    /** bin/buche's pid: options inherited from further up (a shell in a buche window starting the
+     *  packaged app) aren't for this process. */
+    parent?: number;
 }
 
 // (A write to a peer that's gone (a shell, a session, the terminal buche was started from, as it
@@ -37,9 +45,66 @@ process.on("uncaughtException", (err: NodeJS.ErrnoException) => {
     dialog.showErrorBox("A JavaScript error occurred in the main process", String(err?.stack ?? err));
 });
 
-const options: Options = JSON.parse(process.env.BUCHE_ELECTRON ?? "{}");
-delete process.env.BUCHE_ELECTRON;
-const command = options.command ?? process.env.BUCHE_SHELL ?? "cq";
+/** The options bin/buche hands over, if this process is its own child. */
+function launcherOptions(): Options | undefined {
+    const json = process.env.BUCHE_ELECTRON;
+    delete process.env.BUCHE_ELECTRON; // (Not for the shells started here.)
+    const opts = json ? (JSON.parse(json) as Options) : undefined;
+    return opts?.parent === process.ppid ? opts : undefined;
+}
+
+/** The packaged app's options, from its command line (bin/buche's: -c, -d, -s, --devtools).
+ *  Lenient: Electron and the desktop may add flags of their own. */
+function argvOptions(): Options {
+    const { values } = parseArgs({
+        args: process.argv.slice(app.isPackaged ? 1 : 2),
+        strict: false,
+        allowPositionals: true,
+        options: {
+            command: { type: "string", short: "c" },
+            dir: { type: "string", short: "d" },
+            session: { type: "string", short: "s" },
+            devtools: { type: "boolean" },
+            update: { type: "boolean" },
+        },
+    });
+    const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+    const dir = str(values.dir);
+    return {
+        ...(str(values.command) ? { command: str(values.command) } : {}),
+        ...(dir ? { cwd: resolve(dir) } : {}),
+        ...(str(values.session) ? { session: str(values.session) } : {}),
+        devtools: values.devtools === true,
+        update: values.update === true,
+    };
+}
+
+/** The PATH of the user's login shell. Started from the Dock, Finder or a desktop launcher, the app
+ *  gets the session's bare PATH (on macOS, launchd's /usr/bin:/bin:/usr/sbin:/sbin), without what
+ *  the shell's startup files add, where `cq` may be. Interactive too, since PATH is often set in
+ *  ~/.zshrc or config.fish; the marker skips whatever those print. */
+function loginShellPath(): string | undefined {
+    const shell = process.env.SHELL || userInfo().shell || "/bin/sh";
+    const marker = "__BUCHE_ENV__";
+    const result = spawnSync(shell, ["-i", "-l", "-c", `echo ${marker}; env`], {
+        encoding: "utf8",
+        timeout: 5000,
+        stdio: ["ignore", "pipe", "ignore"],
+    });
+    const line = result.stdout?.split(marker)[1]?.split("\n").find((l) => l.startsWith("PATH="));
+    return line?.slice("PATH=".length);
+}
+
+const fromLauncher = launcherOptions();
+const options: Options = fromLauncher ?? argvOptions();
+// (Not started from a terminal: the shell's PATH, and the home directory rather than /.)
+if (!fromLauncher && !process.stdout.isTTY) {
+    const path = loginShellPath();
+    if (path) process.env.PATH = path;
+}
+if (!options.cwd && process.cwd() === "/") options.cwd = homedir();
+/** The shell's command line (-c, $BUCHE_SHELL or the configuration's): set once the app is ready. */
+let command = "";
 const bridges = new Map<number, Link>();
 /** Each window's link, for its libraries (a scope's root: `lib://<token>/...`). */
 const clients = new Map<number, LibClient>();
@@ -57,7 +122,8 @@ function linkFor(session: boolean): Promise<Link> {
         command,
         ...(options.cwd ? { cwd: options.cwd } : {}),
         ...(session && options.session ? { session: options.session } : {}),
-        daemon: join(__dirname, "..", "session.mjs"),
+        // (Packaged, outside the archive: electron-builder.yml's asarUnpack.)
+        daemon: join(__dirname, "..", "session.mjs").replace(/app\.asar(?=[\\/])/, "app.asar.unpacked"),
         node: { path: process.execPath, env: { ELECTRON_RUN_AS_NODE: "1" } },
     });
 }
@@ -345,7 +411,7 @@ app.on("web-contents-created", (_e, contents) => {
     if (contents.getType() === "webview") guardWebview(contents);
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
     // (The Dock tile on macOS, before any window, so Electron's own icon doesn't flash; elsewhere,
     // each window's icon.)
     app.dock?.setIcon(appIcon());
@@ -404,6 +470,7 @@ app.whenReady().then(() => {
             { label: "Window", submenu: [{ role: "minimize" as const }, { role: "zoom" as const }, ...(isMac ? [{ type: "separator" as const }, { role: "front" as const }] : [])] },
         ]),
     );
+    command = await shellCommand({ ...(options.command ? { command: options.command } : {}), update: !!options.update });
     void open();
     app.on("activate", () => BrowserWindow.getAllWindows().length === 0 && void open());
 });
