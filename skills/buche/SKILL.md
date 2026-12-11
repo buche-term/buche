@@ -186,6 +186,8 @@ Available in every scope, never sent. In brief (all parameters in `references/co
   buttons), `user`, `notice`. Tells you `{agent: "stop" | "permission", ...}`.
 - **`buche:webpage`**: a web page, embedded: `{url}`. Tells you `{webpage: "page", url, title,
   icon}` as it changes (name your `$tab` with it); the page itself can't reach you.
+  `wire: true`: every request of the page's comes to you to fetch (`{webpage: "fetch", ...}`,
+  answered in `responses`): see the reference.
 - **`buche:html`**: HTML with a style sheet, no component to write: `{style?, content}`,
   `content` being text, `{html: "<p>..."}`, `{tag, attributes?, children?}`, `{component:
   node}` (a nested node, its own component), or a list. Event attributes take

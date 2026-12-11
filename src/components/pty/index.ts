@@ -75,18 +75,42 @@ const FONT = `
     line-height: var(--pty-line);
 `;
 
+/** A run's text in pieces: printable ASCII as is (the font has it), and every other glyph (with
+ *  its combining marks, variation selectors, ZWJ sequences) alone. */
+const PIECES = /(?:[\x20-\x7e](?![\p{M}\u200d\ufe0e\ufe0f]))+|[^][\p{M}\ufe0e\ufe0f]*(?:\u200d[^][\p{M}\ufe0e\ufe0f]*)*/gu;
+/** Glyphs that take two cells: East Asian wide and fullwidth, and emoji drawn as emoji. */
+const WIDE =
+    /^(?:[\u1100-\u115f\u2e80-\u303e\u3041-\u33ff\u3400-\u4dbf\u4e00-\u9fff\ua000-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]|\p{Emoji_Presentation}|\p{Extended_Pictographic}\ufe0f)/u;
+
+/** A run's text, each glyph the font may not have held to its cells (a fallback font's glyph is
+ *  as wide as it likes: the columns after it would drift from the cursor's, and the selection's). */
+function cells(h: any, text: string): unknown[] {
+    const out: unknown[] = [];
+    for (const [piece] of text.matchAll(PIECES)) {
+        if (!piece) continue;
+        if (piece.charCodeAt(0) < 0x7f && piece.charCodeAt(0) >= 0x20) out.push(piece);
+        else out.push(h("span", { class: WIDE.test(piece) ? "g w" : "g" }, piece));
+    }
+    return out;
+}
+
 export const line = {
     // (A run's background fills its line: an inline one covers only the font's box, leaving a
     // sliver between rows.)
     style: `.l { ${FONT} white-space: pre; height: var(--pty-line); overflow: hidden; color: var(--pty-fg); }
-.l > span { display: inline-block; height: 100%; vertical-align: top; }`,
+.l > span { display: inline-block; height: 100%; vertical-align: top; }
+.l .g { display: inline-block; width: 1ch; height: 100%; vertical-align: top; text-align: center; overflow: visible; }
+.l .g.w { width: 2ch; }`,
     render(node: any, ctx: any): unknown {
         const { h } = ctx;
         const runs: Run[] = Array.isArray(node?.runs) ? node.runs : [];
         return h(
             "div",
             { class: "l" },
-            runs.map((r) => (r && r.s ? h("span", { style: cssOf(r.s) }, String(r.t ?? "")) : String(r?.t ?? ""))),
+            runs.flatMap((r) => {
+                const parts = cells(h, String(r?.t ?? ""));
+                return r && r.s ? [h("span", { style: cssOf(r.s) }, parts)] : parts;
+            }),
         );
     },
 };

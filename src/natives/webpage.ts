@@ -14,6 +14,16 @@
 //
 // Elsewhere (buche in a browser), an iframe: sandboxed, with no say about links, its title, or
 // keys (and many sites refuse to be framed).
+//
+// Wired (`wire: true`; Electron only): the page reaches the network through its program alone.
+// Its webview is in a session of its own whose every http(s) request the main process hands
+// here (electron/main.ts); each is told to the program, `{webpage: "fetch", id, url, method,
+// headers, body?}` (`headers`: [name, value] pairs; `body`: base64), and the program answers in
+// its state, `responses: {<id>: {status, headers, body?} | {error}}`; once handed over, the
+// answers are acknowledged, `{webpage: "got", ids}`, for the program to drop them. Links to new
+// windows aren't opened as tabs but told, `{webpage: "open", url, disposition}`: the program
+// says where to go (its `url`). So the program can be elsewhere (a remote shell's: its
+// `localhost`), and a stage of a pipeline can see, answer or change what the page asks for.
 
 import type { Json } from "../core/types.ts";
 import type { Native, NativeApi } from "../host/dom.ts";
@@ -23,8 +33,24 @@ interface WebviewBridge {
     /** Links the main process was asked to open from a webview: by its contents' id. */
     onOpen(fn: (m: { id: number; url: string; disposition: string }) => void): () => void;
     /** An image, by URL, fetched in the webpages' session (a favicon). */
-    favicon(url: string): Promise<{ mimetype: string; base64: string } | null>;
+    favicon(url: string, partition?: string | null): Promise<{ mimetype: string; base64: string } | null>;
+    /** A wire's session, claimed (electron/main.ts), or null; released when done. */
+    wire(): Promise<string | null>;
+    unwire(partition: string): void;
+    /** The requests of wired pages' (all of this window's: by partition). */
+    onRequest(fn: (r: WireRequest) => void): () => void;
+    respond(partition: string, id: string, r: WireResponse): void;
 }
+
+interface WireRequest {
+    partition: string;
+    id: string;
+    url: string;
+    method: string;
+    headers: [string, string][];
+    body?: string;
+}
+type WireResponse = { status?: unknown; headers?: unknown; body?: unknown; error?: string };
 
 /** A tab's icon (styled.ts's `Icon`), from a favicon. */
 export type FaviconIcon = { type: "image"; mimetype: string; data: string; encoding?: "base64" };
@@ -192,6 +218,17 @@ export function webpage(container: HTMLElement, api: NativeApi): Native {
     const page: { url: string; title: string | null; icon: FaviconIcon | null } = { url: "", title: null, icon: null };
     let told = "";
     let ended = false;
+    /** Wired: whether, its session (once claimed), its requests waiting for the program's answer
+     *  (by the id the program is told: theirs in the session), and the answers acknowledged. */
+    let wired: boolean | null = null;
+    let partition: string | null = null;
+    let gone = false;
+    let made = false;
+    /** Why there's no wire (shown). */
+    let problem: string | null = null;
+    const tag = Math.random().toString(36).slice(2, 8);
+    const waiting = new Map<string, string>();
+    const acked = new Set<string>();
     /** The page went somewhere, has a title or an icon: announced to the window (its own tabs:
      *  src/page/main.ts), and told to the program, `{webpage: "page", url, title, icon}` (its tab
      *  is its to name). */
@@ -211,9 +248,62 @@ export function webpage(container: HTMLElement, api: NativeApi): Native {
     };
 
     function make(url: string): void {
+        if (wired) {
+            if (!wb) return bad((problem = "a wired webpage needs buche's own window (Electron)"));
+            void wb.wire().then((p) => {
+                if (gone) return p && wb.unwire(p);
+                if (!p) return bad((problem = "no wire to be had"));
+                partition = p;
+                cleanups.push(wb.onRequest(request), () => wb.unwire(p));
+                makeView(at || url);
+            });
+            at = url;
+            return;
+        }
+        makeView(url);
+    }
+
+    /** A request of the wired page's: to the program (or, it being done, refused). */
+    function request(r: WireRequest): void {
+        if (r.partition !== partition || !wb) return;
+        if (ended) return wb.respond(r.partition, r.id, { error: "buche: the program is done" });
+        const id = `${tag}.${r.id}`;
+        waiting.set(id, r.id);
+        const message = { webpage: "fetch", id, url: r.url, method: r.method, headers: r.headers, ...(r.body ? { body: r.body } : {}) };
+        api.commit({ message: message as unknown as Json });
+    }
+
+    /** The program's answers, in its state: handed over, acknowledged. */
+    function answers(responses: unknown): void {
+        if (!wb || !partition || !responses || typeof responses !== "object" || Array.isArray(responses)) return;
+        const got: string[] = [];
+        const here = new Set(Object.keys(responses));
+        for (const id of [...acked]) if (!here.has(id)) acked.delete(id);
+        for (const [id, r] of Object.entries(responses as Record<string, WireResponse>)) {
+            if (acked.has(id)) continue;
+            acked.add(id);
+            got.push(id);
+            const theirs = waiting.get(id);
+            if (theirs === undefined) continue;
+            waiting.delete(id);
+            const ok = r && typeof r === "object";
+            wb.respond(partition, theirs, ok ? (typeof r.error === "string" ? { error: r.error } : { status: r.status, headers: r.headers, body: r.body }) : { error: "buche: a bad answer" });
+        }
+        if (got.length && !ended) api.commit({ message: { webpage: "got", ids: got } });
+    }
+
+    function bad(text: string): void {
+        shadow.querySelector(".bad")?.remove();
+        const div = document.createElement("div");
+        div.className = "bad";
+        div.textContent = text;
+        shadow.append(div);
+    }
+
+    function makeView(url: string): void {
         if (wb) {
             const wv = document.createElement("webview") as Webview;
-            wv.setAttribute("partition", "persist:buche-web");
+            wv.setAttribute("partition", partition ?? "persist:buche-web");
             // (Popups reach the main process's handler, which opens them as tabs, never windows.)
             wv.setAttribute("allowpopups", "");
             wv.setAttribute("src", url);
@@ -240,7 +330,7 @@ export function webpage(container: HTMLElement, api: NativeApi): Native {
                 const mine = ++iconAsked;
                 void (async () => {
                     for (const u of urls) {
-                        const got = dataImage(u) ?? (u.startsWith("data:") ? null : await wb.favicon(u).catch(() => null));
+                        const got = dataImage(u) ?? (u.startsWith("data:") ? null : await wb.favicon(u, partition).catch(() => null));
                         if (mine !== iconAsked) return;
                         if (got) return announce({ icon: { type: "image", mimetype: got.mimetype, data: got.base64, encoding: "base64" } });
                     }
@@ -277,7 +367,11 @@ export function webpage(container: HTMLElement, api: NativeApi): Native {
                         mine = id === wv.getWebContentsId();
                     } catch {}
                     const u = webUrl(url);
-                    if (mine && u) announceOpen(container, u, disposition === "background-tab");
+                    if (!mine || !u) return;
+                    // (Wired: the program's to say where to go.)
+                    if (partition) {
+                        if (!ended) api.commit({ message: { webpage: "open", url: u, disposition } });
+                    } else announceOpen(container, u, disposition === "background-tab");
                 }),
             );
             view = wv;
@@ -295,10 +389,15 @@ export function webpage(container: HTMLElement, api: NativeApi): Native {
 
     return {
         update(raw) {
-            const data = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as { url?: unknown; ended?: unknown };
+            const data = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as { url?: unknown; ended?: unknown; wire?: unknown; responses?: unknown };
             ended = !!data.ended;
+            // (Wired or not, from the start: a page doesn't change sessions.)
+            if (wired === null) wired = !!data.wire;
+            if (ended) for (const [id, theirs] of waiting) (waiting.delete(id), partition && wb?.respond(partition, theirs, { error: "buche: the program is done" }));
+            answers(data.responses);
             const url = webUrl(typeof data.url === "string" ? data.url : null);
             shadow.querySelector(".bad")?.remove();
+            if (problem) bad(problem);
             if (!url) {
                 const div = document.createElement("div");
                 div.className = "bad";
@@ -308,15 +407,17 @@ export function webpage(container: HTMLElement, api: NativeApi): Native {
             }
             if (url === asked) return;
             asked = url;
-            if (!view) return make(url);
+            if (!made) return ((made = true), make(url));
             // (Where it went already, by its own links: told back, nothing to load.)
             if (url === at) return;
             at = url;
+            if (!view) return;
             if (wb) (view as Webview).src = url;
             else (view as HTMLIFrameElement).src = url;
             refreshButtons();
         },
         destroy() {
+            gone = true;
             for (const c of cleanups.splice(0)) c();
             view?.remove();
             view = null;

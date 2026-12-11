@@ -8,7 +8,7 @@
 import { appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session as sessions, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session as sessions, webContents, type WebContents } from "electron";
 import type { Link } from "../src/server/bridge.ts";
 import { LibClient, requestRange, serveRoot, TOKEN_HOST } from "../src/server/libraries.ts";
 import { openLink } from "../src/server/session.ts";
@@ -104,6 +104,7 @@ async function open(session = true): Promise<void> {
         bridge.close();
         bridges.delete(id);
         clients.delete(id);
+        for (const [name, w] of wires) if (w?.owner === id) releaseWire(name);
     });
     win.loadFile(join(__dirname, "..", "index.html"));
     if (options.devtools) win.webContents.openDevTools({ mode: "detach" });
@@ -122,8 +123,12 @@ function guardWindow(contents: WebContents): void {
     contents.on("will-navigate", (e) => e.preventDefault());
     contents.setWindowOpenHandler(() => ({ action: "deny" }));
     contents.on("will-attach-webview", (e, prefs, params) => {
+        // (Its partition, though, is kept: it's the session it's in (checked below). Without it,
+        // the default session: no permissions refused, no wire.)
+        const partition = params.partition ?? "";
         for (const k of Object.keys(prefs)) delete (prefs as Record<string, unknown>)[k];
         Object.assign(prefs, {
+            partition,
             preload: join(__dirname, "webview-preload.cjs"),
             nodeIntegration: false,
             nodeIntegrationInSubFrames: false,
@@ -132,7 +137,8 @@ function guardWindow(contents: WebContents): void {
             webSecurity: true,
             allowRunningInsecureContent: false,
         });
-        if (params.partition !== WEB_PARTITION || !isWeb(params.src ?? "about:blank")) e.preventDefault();
+        const allowed = partition === WEB_PARTITION || wires.get(partition)?.owner === contents.id;
+        if (!allowed || !isWeb(params.src ?? "about:blank")) e.preventDefault();
     });
 }
 
@@ -151,15 +157,174 @@ function guardWebview(contents: WebContents): void {
     });
 }
 
+// ── Wired webpages (`buche:webpage` with `wire: true`: src/natives/webpage.ts) ──
+//
+// A wired webpage's webview is in a session of its own, `buche-wire-N` (in memory; claimed by the
+// window's page, released when the webpage goes, its storage cleared, for the next one), whose
+// http and https are handled here: no request of its page reaches the network. Each goes to the
+// window's page (`wire-request`: `{partition, id, url, method, headers, body?}`, the body in
+// base64), which hands it to the webpage's program as a message; the program fetches it where
+// it runs (a remote shell's machine: its `localhost`), and its answer comes back the same way
+// (`wire-response`: `{partition, id, status, headers, body?}`). WebSockets can't be handled so:
+// refused. Cookies are the session's, as in any browser, but Chromium neither sends nor keeps
+// them for requests answered so: here, each request gets the session's cookies for its URL
+// (`Cookie`, on the wire like any header), and each answer's `Set-Cookie` go in the session
+// (where the page's scripts see them, but for HttpOnly ones).
+
+interface Wire {
+    /** The window's page that claimed it (its webContents' id). */
+    owner: number;
+    /** Requests waiting for their answer, by id. */
+    pending: Map<string, (r: Response) => void>;
+    n: number;
+}
+/** Wire sessions, by partition: claimed, or free (null). */
+const wires = new Map<string, Wire | null>();
+/** How long a request may wait for its answer. */
+const WIRE_TIMEOUT = 5 * 60_000;
+const NULL_BODY = new Set([101, 103, 204, 205, 304]);
+/** Response headers that describe the bytes as they travelled, not as they are handed over. */
+const HOP = new Set(["content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive"]);
+
+const plain = (status: number, text: string) => new Response(`${text}\n`, { status, headers: { "content-type": "text/plain; charset=utf-8" } });
+
+function makeWire(name: string): void {
+    const ses = sessions.fromPartition(name);
+    ses.setPermissionRequestHandler((_c, _p, done) => done(false));
+    ses.setPermissionCheckHandler(() => false);
+    const handle = async (req: Request): Promise<Response> => {
+        const w = wires.get(name);
+        const owner = w ? webContents.fromId(w.owner) : undefined;
+        if (!w || !owner || owner.isDestroyed()) return plain(502, "buche: this page's wire is gone");
+        const id = String(++w.n);
+        let body: Buffer | null = null;
+        try {
+            if (req.body) body = Buffer.from(await req.arrayBuffer());
+        } catch {}
+        const headers = [...req.headers];
+        if (!req.headers.has("cookie")) {
+            const jar = await ses.cookies.get({ url: req.url }).catch(() => []);
+            if (jar.length) headers.push(["cookie", jar.map((c) => `${c.name}=${c.value}`).join("; ")]);
+        }
+        return new Promise<Response>((ok) => {
+            const timer = setTimeout(() => done(plain(504, "buche: no answer from the wire")), WIRE_TIMEOUT);
+            const done = (r: Response) => {
+                clearTimeout(timer);
+                w.pending.delete(id);
+                ok(r);
+            };
+            w.pending.set(id, (r) => void keepCookies(ses, req.url, r).then(() => done(r)));
+            owner.send("wire-request", {
+                partition: name,
+                id,
+                url: req.url,
+                method: req.method,
+                headers,
+                ...(body?.length ? { body: body.toString("base64") } : {}),
+            });
+        });
+    };
+    ses.protocol.handle("http", handle);
+    ses.protocol.handle("https", handle);
+    ses.webRequest.onBeforeRequest({ urls: ["ws://*/*", "wss://*/*"] }, (_d, cb) => cb({ cancel: true }));
+}
+
+/** An answer's `Set-Cookie`s, kept in the session (RFC 6265, roughly). */
+async function keepCookies(ses: Electron.Session, url: string, r: Response): Promise<void> {
+    const lines = r.headers.getSetCookie();
+    for (const line of lines) {
+        const [pair = "", ...attrs] = line.split(";");
+        const eq = pair.indexOf("=");
+        if (eq < 0) continue;
+        const name = pair.slice(0, eq).trim();
+        const value = pair.slice(eq + 1).trim();
+        if (!name) continue;
+        // (By default, the request's path up to its last slash.)
+        const path = new URL(url).pathname;
+        const details: Electron.CookiesSetDetails = { url, name, value, path: path.lastIndexOf("/") > 0 ? path.slice(0, path.lastIndexOf("/")) : "/" };
+        let maxAge: number | null = null;
+        for (const a of attrs) {
+            const i = a.indexOf("=");
+            const k = (i < 0 ? a : a.slice(0, i)).trim().toLowerCase();
+            const v = i < 0 ? "" : a.slice(i + 1).trim();
+            if (k === "path" && v.startsWith("/")) details.path = v;
+            else if (k === "domain" && v) details.domain = v;
+            else if (k === "secure") details.secure = true;
+            else if (k === "httponly") details.httpOnly = true;
+            else if (k === "samesite") details.sameSite = ({ lax: "lax", strict: "strict", none: "no_restriction" } as const)[v.toLowerCase() as "lax"] ?? "unspecified";
+            else if (k === "max-age" && /^-?\d+$/.test(v)) maxAge = Number(v);
+            else if (k === "expires" && !Number.isNaN(Date.parse(v))) details.expirationDate = Date.parse(v) / 1000;
+        }
+        if (maxAge !== null) details.expirationDate = Date.now() / 1000 + maxAge;
+        try {
+            if (details.expirationDate !== undefined && details.expirationDate * 1000 <= Date.now()) await ses.cookies.remove(url, name);
+            else await ses.cookies.set(details);
+        } catch {}
+    }
+}
+
+function releaseWire(name: string): void {
+    const w = wires.get(name);
+    if (!w) return;
+    wires.set(name, null);
+    for (const done of [...w.pending.values()]) done(plain(502, "buche: this page's wire is gone"));
+    const ses = sessions.fromPartition(name);
+    void ses.clearStorageData().catch(() => {});
+    void ses.clearCache().catch(() => {});
+}
+
+ipcMain.handle("wire-claim", (e) => {
+    if (!bridges.has(e.sender.id)) return null;
+    let name = [...wires].find(([, w]) => w === null)?.[0];
+    if (!name) {
+        name = `buche-wire-${wires.size + 1}`;
+        makeWire(name);
+    }
+    wires.set(name, { owner: e.sender.id, pending: new Map(), n: 0 });
+    return name;
+});
+
+ipcMain.on("wire-release", (e, name: unknown) => {
+    if (typeof name === "string" && wires.get(name)?.owner === e.sender.id) releaseWire(name);
+});
+
+ipcMain.on("wire-response", (e, r: { partition?: unknown; id?: unknown; status?: unknown; headers?: unknown; body?: unknown; error?: unknown }) => {
+    const w = typeof r?.partition === "string" ? wires.get(r.partition) : undefined;
+    if (!w || w.owner !== e.sender.id) return;
+    const done = w.pending.get(String(r.id));
+    if (!done) return;
+    if (typeof r.error === "string") return done(plain(502, r.error));
+    let status = Number(r.status);
+    if (!Number.isInteger(status) || status < 200 || status > 599) status = 502;
+    const headers = new Headers();
+    if (Array.isArray(r.headers)) {
+        for (const kv of r.headers) {
+            if (!Array.isArray(kv) || typeof kv[0] !== "string" || typeof kv[1] !== "string") continue;
+            if (HOP.has(kv[0].toLowerCase())) continue;
+            try {
+                headers.append(kv[0], kv[1]);
+            } catch {}
+        }
+    }
+    const body = NULL_BODY.has(status) || typeof r.body !== "string" ? null : new Uint8Array(Buffer.from(r.body, "base64"));
+    try {
+        done(new Response(body, { status, headers }));
+    } catch (err) {
+        done(plain(502, `buche: a bad answer from the wire: ${err}`));
+    }
+});
+
 /** The most a favicon may weigh. */
 const FAVICON_MAX = 256 * 1024;
 
 // (A webpage's favicon, for its tab's icon: fetched here, in the webpages' session, as the page
 // can't (another origin). An image, small: `{mimetype, base64}`; or null.)
-ipcMain.handle("webview-favicon", async (e, url: unknown) => {
+// (A wired webpage's, in its own session: through its wire.)
+ipcMain.handle("webview-favicon", async (e, url: unknown, partition: unknown) => {
     if (!bridges.has(e.sender.id) || typeof url !== "string" || !/^https?:\/\//i.test(url)) return null;
+    const wired = typeof partition === "string" && wires.get(partition)?.owner === e.sender.id;
     try {
-        const res = await sessions.fromPartition(WEB_PARTITION).fetch(url, { signal: AbortSignal.timeout(5000) });
+        const res = await sessions.fromPartition(wired ? (partition as string) : WEB_PARTITION).fetch(url, { signal: AbortSignal.timeout(5000) });
         const mimetype = (res.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
         if (!res.ok || !/^image\/[\w.+-]+$/.test(mimetype)) return null;
         const body = Buffer.from(await res.arrayBuffer());

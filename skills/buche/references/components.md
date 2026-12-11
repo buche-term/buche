@@ -185,6 +185,20 @@ and forward (out of the page's text fields; elsewhere they still switch tabs). I
 window (Electron) it's a `<webview>` in a session of its own, granted no permissions; in a
 browser, a sandboxed iframe (many sites refuse to be framed there).
 
+**Wired** (`"wire": true`, buche's window only): the page reaches the network through your
+program alone. Every http(s) request it makes (the page, scripts, images, XHRs, links followed)
+comes to you as `{webpage: "fetch", id, url, method, headers, body?}` (`headers`: `[name, value]`
+pairs, `Cookie` included; `body`: base64). Fetch it wherever you run (a remote machine's
+`localhost`), and answer in your state: `responses: {<id>: {status, headers, body?}}` (base64
+body; a redirect's `Location` is followed by the page, through you again), or `{<id>: {error}}`.
+Once handed over, buche says `{webpage: "got", ids}`: remove them (only those you put there). A
+link to a new window comes as `{webpage: "open", url, disposition}`, to go to by setting `url`.
+Cookies are the page's session's (sent as `Cookie`, kept from `Set-Cookie`); WebSockets are
+refused. In a pipeline, a filter sees the answers go down in the state and can rewrite them
+(`browse URL | censor cat=dog`); the requests reach the last stage first, so a filter can also
+answer some itself (in its state) and pass the rest upstream as its own messages (or let them
+go around it: `passthrough`).
+
 ## Links
 
 A link (`<a href>`) clicked in any component never navigates buche's window: an http(s) one
