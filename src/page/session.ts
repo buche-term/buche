@@ -29,7 +29,9 @@ import { readPolicy, Retentions } from "../core/retention.ts";
 import { applyPatch, formatPointer, type Patch, type PatchOp, parsePointer } from "../core/json-patch.ts";
 import type { Overlay } from "../core/protocol.ts";
 import { isRecord as isObj, type Json, type JsonObject as Obj } from "../core/types.ts";
+import type { ActionBinding } from "../host/gestures.ts";
 import type { Event, Host } from "../host/host.ts";
+import { canonicalChord } from "../core/chords.ts";
 
 /** What the bridge says, and is told. A session's (`buche --session`) also says, before the
  *  shell's replayed state, how the window was arranged (`restore`); and is told how it is
@@ -46,6 +48,10 @@ export type FromBridge =
     | { t: "reset" }
     /** Something to say (a library refused, say): shown, nothing ended. */
     | { t: "problem"; text: string }
+    /** The configuration (the window's, from the node side: src/server/config.ts): the
+     *  workspace's keys (null: its own defaults), the components' (`Mod` unresolved), and what's
+     *  wrong in it. */
+    | { t: "config"; keys: Json | null; actions?: ActionBinding[]; errors: string[] }
     /** A library request answered (see `ToBridge`'s): a file (`text`, or `base64`), or a module
      *  and all it imports, compiled (`entry`, `modules`: src/server/libraries.ts); or `error`. */
     | { t: "lib"; req: number | string; error?: string; text?: string; base64?: string; mimetype?: string; entry?: string; modules?: Json; token?: string; importMap?: Record<string, string>; offset?: number; size?: number; blob?: string };
@@ -78,7 +84,10 @@ export interface Outbox {
 }
 
 /** What of the host the session drives. */
-export type HostApi = Pick<Host, "boot" | "snapshot" | "patch" | "components" | "frames" | "ended">;
+export type HostApi = Pick<Host, "boot" | "snapshot" | "patch" | "components" | "frames" | "ended" | "bindings">;
+
+/** What `Mod` is in chords: Cmd on macOS, Ctrl elsewhere. */
+const MOD: "Meta" | "Ctrl" = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Ctrl";
 
 const SCOPE = "cq";
 /** The window's own cells (webpages opened from links): keys `web/<n>`, drawn in the root scope. */
@@ -158,6 +167,8 @@ export class Session {
     private behind = new Map<string, string>();
     /** How the window was arranged, from the session it reattaches to. */
     private restored: ViewState | null = null;
+    /** The workspace's keys, from the configuration (undefined: its own defaults). */
+    private keys: Json | undefined;
     private viewTimer: ReturnType<typeof setTimeout> | null = null;
     /** What went wrong, shown in the window. */
     onProblem: (text: string) => void = () => {};
@@ -202,6 +213,14 @@ export class Session {
         }
         if (msg.t === "restore") {
             this.restored = msg.view;
+            return;
+        }
+        if (msg.t === "config") {
+            for (const error of msg.errors) this.problem(error);
+            this.host.bindings((msg.actions ?? []).map((b) => ({ ...b, chord: canonicalChord(b.chord, MOD) })));
+            if (msg.keys === null) return;
+            this.keys = msg.keys;
+            if (this.booted) this.host.patch([{ op: "add", path: "/keys", value: msg.keys }]);
             return;
         }
         if (msg.t === "problem") {
@@ -400,7 +419,8 @@ export class Session {
                 $component: "buche:carreau",
                 height: "100%",
                 // (What `Mod` is in its keys: Cmd on macOS, Ctrl elsewhere.)
-                mod: typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Ctrl",
+                mod: MOD,
+                ...(this.keys !== undefined ? { keys: this.keys } : {}),
                 layout: this.restored?.layout ?? { root: { type: "pane", id: "main", weight: 1, active: 0, keep: true, tabs: [] }, floating: [] },
                 cells: {},
                 tabs: {},

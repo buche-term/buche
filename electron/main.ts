@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, session as sessions, webContents, type WebContents } from "electron";
 import type { Link } from "../src/server/bridge.ts";
-import { shellCommand } from "../src/server/config.ts";
+import { shellCommand, windowConfig } from "../src/server/config.ts";
 import { LibClient, requestRange, serveRoot, TOKEN_HOST } from "../src/server/libraries.ts";
 import { openLink } from "../src/server/session.ts";
 
@@ -24,8 +24,9 @@ interface Options {
     session?: string;
     /** Look for a newer release of the configuration's shell (src/server/config.ts). */
     update?: boolean;
-    /** bin/buche's pid: options inherited from further up (a shell in a buche window starting the
-     *  packaged app) aren't for this process. */
+    /** bin/buche's pid, if it started this process: options left over from further up (a
+     *  process that started the packaged app with them in its environment) aren't for it.
+     *  (Without it, as tests pass them: taken.) */
     parent?: number;
 }
 
@@ -45,12 +46,12 @@ process.on("uncaughtException", (err: NodeJS.ErrnoException) => {
     dialog.showErrorBox("A JavaScript error occurred in the main process", String(err?.stack ?? err));
 });
 
-/** The options bin/buche hands over, if this process is its own child. */
+/** The options bin/buche (or a test) hands over. */
 function launcherOptions(): Options | undefined {
     const json = process.env.BUCHE_ELECTRON;
     delete process.env.BUCHE_ELECTRON; // (Not for the shells started here.)
     const opts = json ? (JSON.parse(json) as Options) : undefined;
-    return opts?.parent === process.ppid ? opts : undefined;
+    return opts && (opts.parent === undefined || opts.parent === process.ppid) ? opts : undefined;
 }
 
 /** The packaged app's options, from its command line (bin/buche's: -c, -d, -s, --devtools).
@@ -160,7 +161,8 @@ async function open(session = true): Promise<void> {
     clients.set(id, client);
     // (Until the page is up, what comes is kept for it: a session replays at once.)
     let ready = false;
-    const early: unknown[] = [];
+    // (The configuration first: read again for each window.)
+    const early: unknown[] = [{ t: "config", ...windowConfig() }];
     win.webContents.once("did-finish-load", () => {
         ready = true;
         for (const m of early.splice(0)) if (!win.isDestroyed()) win.webContents.send("bridge", m);

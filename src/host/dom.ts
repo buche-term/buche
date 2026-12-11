@@ -34,7 +34,7 @@ import { chordOf } from "../core/chords.ts";
 import { catchLinks } from "./links.ts";
 import { isRootPath } from "../core/frames.ts";
 import type { Json } from "../core/types.ts";
-import { focusIsQuiet, Gestures, type GRec, type KeySummary, SPECIAL_PROPS, snapshot } from "./gestures.ts";
+import { type ActionBinding, focusIsQuiet, Gestures, type GRec, type KeySummary, SPECIAL_PROPS, snapshot } from "./gestures.ts";
 import { Motion, type MotionReport, MOVING_STYLE, moves, profileSheet, type SheetProfile } from "./motion.ts";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -101,6 +101,8 @@ interface Rec {
     id: string;
     inst: string;
     address: string;
+    /** The component that draws it. */
+    comp?: string;
     host: HTMLElement;
     root: HTMLElement;
     sheet?: string;
@@ -239,6 +241,15 @@ export class Dom {
                 data.rects = snapshot(rec);
             }
             this.host.event(rec.inst, rec.id, handler.id, data);
+        }, {
+            boundaryOf: (host) => {
+                const id = (host as HTMLElement).dataset?.b;
+                return id ? this.recs.get(id) : undefined;
+            },
+            send: (grec, message) => {
+                const rec = grec as Rec;
+                this.host.nativeCommit(rec.inst, rec.id, { message });
+            },
         });
         this.base.replaceSync(BASE_CSS);
         this.pause.replaceSync(PAUSE_CSS);
@@ -317,6 +328,7 @@ export class Dom {
         }
         for (const b of boundaries) {
             const rec = this.rec(b.id, inst);
+            rec.comp = b.comp;
             if (b.sheet !== rec.sheet) {
                 rec.sheet = b.sheet;
                 this.applySheets(rec);
@@ -379,6 +391,11 @@ export class Dom {
     }
 
     /** Style sheets (their profiles) and what the watched boundaries are doing. */
+    /** Key bindings for components (see gestures.ts). */
+    setActions(bindings: ActionBinding[]): void {
+        this.gestures.setActions(bindings);
+    }
+
     stats(): { sheets: Record<string, SheetProfile>; motion: Record<string, MotionReport> } {
         return { sheets: Object.fromEntries(this.profiles), motion: this.motion.reports() };
     }

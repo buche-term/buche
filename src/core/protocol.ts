@@ -147,6 +147,10 @@ export interface EventData {
     /** `resize`: the element's new size. */
     width?: number;
     height?: number;
+    /** `action` (`onAction`): a key binding's action for this component (the user's
+     *  configuration: `when: component == NAME`), and its arguments. */
+    action?: string;
+    args?: Json;
 }
 
 // ── The overlay ─────────────────────────────────────────────────────────────

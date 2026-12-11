@@ -15,6 +15,7 @@ import { type Instance, instanceId, refuse, route, scopeName, split } from "../c
 import type { Json } from "../core/types.ts";
 import { NATIVES } from "../natives/index.ts";
 import { Dom, type FrameSource, type NativeFactory } from "./dom.ts";
+import type { ActionBinding } from "./gestures.ts";
 import { type Handoff, Pool, type PoolOptions, type PoolStats } from "./pool.ts";
 
 /** What the host tells the process. */
@@ -460,6 +461,11 @@ export function createHost(opts: HostOptions) {
                 const key = normalizeScope(scope);
                 frames[key] = { ...frames[key], ...defs };
             }
+        },
+        /** Key bindings for components (the user's configuration: `when: component == NAME`):
+         *  with the focus in a boundary one draws, its chord runs its action there (gestures.ts). */
+        bindings(list: ActionBinding[]): void {
+            dom.setActions(list);
         },
         ended(value: boolean): void {
             ended = value;

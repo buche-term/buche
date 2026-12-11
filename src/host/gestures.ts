@@ -20,6 +20,11 @@
 // - **Keys.** `keys: {chords: ["Alt+KeyA"], all?}` and `onKey`: those chords
 //   (or, with `all`, every key, down and up) go to the element whatever has
 //   the focus, cancelled as they happen (a mode held while a modifier is).
+// - **Actions.** Key bindings for a component (`when: component == NAME` in
+//   the user's configuration): with the focus in a boundary that component
+//   draws, the chord is its: an `onAction` on the way from the focus to the
+//   boundary gets `{action, args}`; without one, `{action, args}` goes to the
+//   program, as if the component had sent it (`ctx.send`).
 // - **Focus.** `focus: token`: when the token changes, the element (or the
 //   first thing that takes the focus in it, through the boundaries inside)
 //   gets the focus.
@@ -36,6 +41,16 @@
 
 import { chordOf } from "../core/chords.ts";
 import type { EventData, MRect, VHandler } from "../core/protocol.ts";
+import type { Json } from "../core/types.ts";
+
+/** A key binding for a component: its chord (canonical, `Mod` resolved), the component (by name),
+ *  and the action, with its arguments. */
+export interface ActionBinding {
+    chord: string;
+    component: string;
+    action: string;
+    args?: Json;
+}
 
 export interface DragSpec {
     label?: string;
@@ -82,9 +97,18 @@ export interface GRec {
     id: string;
     host: HTMLElement;
     root: HTMLElement;
+    /** The component that draws it. */
+    comp?: string;
 }
 
 export type Emit = (el: Element, rec: GRec, type: string, data: EventData) => void;
+
+/** What gestures need of the page, besides emitting events: a boundary by its host element, and a
+ *  message sent from a boundary to its program (an action no `onAction` took). */
+export interface GestureHost {
+    boundaryOf(host: Element): GRec | undefined;
+    send(rec: GRec, message: Json): void;
+}
 
 const RESIZE_MS = 100;
 const DRAG_FRAME_MS = 16;
@@ -229,8 +253,13 @@ export class Gestures {
     /** Elements whose live variables wait for their boundary to draw again. */
     private stale = new Map<string, HTMLElement[]>();
 
-    constructor(emit: Emit) {
+    private gh: GestureHost;
+    /** Key bindings for components (see `setActions`), by chord. */
+    private actions = new Map<string, ActionBinding[]>();
+
+    constructor(emit: Emit, gh: GestureHost) {
         this.emit = emit;
+        this.gh = gh;
         this.resize = new ResizeObserver((entries) => {
             for (const e of entries) {
                 this.resized(e.target, Math.round(e.contentRect.width), Math.round(e.contentRect.height));
@@ -379,7 +408,7 @@ export class Gestures {
 
     /** Handlers: whether the page handles that event type itself (not a DOM listener). */
     handles(type: string): boolean {
-        return type === "resize" || type === "key" || type === "measure" || type === "dragstart" || type === "dragmove" || type === "dragend";
+        return type === "resize" || type === "key" || type === "action" || type === "measure" || type === "dragstart" || type === "dragmove" || type === "dragend";
     }
 
     /** An element has (or no longer has) an `onResize`. */
@@ -462,7 +491,50 @@ export class Gestures {
             for (const c of spec.hold ?? []) hold.add(c);
             all ||= !!spec.all || !!el.__held;
         }
+        // (Frames hand over the components' bindings too: a frame component may be one.)
+        for (const c of this.actions.keys()) chords.add(c);
         return { chords: [...chords].sort(), hold: [...hold].sort(), all };
+    }
+
+    /** The key bindings for components (the user's configuration), replacing those there were. */
+    setActions(bindings: ActionBinding[]): void {
+        this.actions.clear();
+        for (const b of bindings) {
+            const list = this.actions.get(b.chord) ?? [];
+            // (For a chord and a component, the last binding wins.)
+            this.actions.set(b.chord, [...list.filter((x) => x.component !== b.component), b]);
+        }
+        this.keysChanged();
+    }
+
+    /** A component's binding for a key event: from the focus (where the key happened) out, the
+     *  first boundary drawn by a component with a binding for the chord gets its action, at the
+     *  innermost `onAction` on the way there, or as a message to its program. Whether one did. */
+    private act(e: KeyboardEvent, chord: string): boolean {
+        const bindings = this.actions.get(chord);
+        if (!bindings || e.type !== "keydown") return false;
+        let handler: El | null = null;
+        for (const n of e.composedPath()) {
+            if (n instanceof Element) {
+                if (!handler && (n as El).__on?.action) handler = n as El;
+                continue;
+            }
+            if (!(n instanceof ShadowRoot) || n.host.tagName !== "BUCHE-B") continue;
+            const rec = this.gh.boundaryOf(n.host);
+            const b = rec && bindings.find((x) => x.component === rec.comp);
+            if (rec && b) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (e.repeat) return true;
+                const data: EventData = { type: "action", action: b.action, ...(b.args !== undefined ? { args: b.args } : {}) };
+                if (handler) this.emit(handler, rec, "action", data);
+                else this.gh.send(rec, { action: b.action, ...(b.args !== undefined ? { args: b.args } : {}) });
+                return true;
+            }
+            // (Past a boundary: an `onAction` inside it isn't the next one's.)
+            handler = null;
+        }
+        return false;
     }
 
     /** `fn(summary)` whenever the summary changes; returns a function to stop. */
@@ -497,6 +569,8 @@ export class Gestures {
         // (Chords an element where the key happens keeps for itself (`data-own-keys`, space
         // separated: a native's text field keeps Cmd+Left), but from a mode (held, or taking all).)
         const owned = e.composedPath().some((n) => n instanceof Element && (n.getAttribute("data-own-keys") ?? "").split(" ").includes(chord));
+        // (A component's binding, unless a mode has the keys (held, or taking all).)
+        if (!owned && ![...this.keyEls].some((el) => el.isConnected && (el.__held || el.__keys?.all)) && this.act(e, chord)) return;
         for (const el of [...this.keyEls].reverse()) {
             if (!el.isConnected) {
                 this.keyEls.delete(el);

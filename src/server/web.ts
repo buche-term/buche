@@ -13,7 +13,7 @@ import { WebSocketServer } from "ws";
 import type { Link } from "./bridge.ts";
 import { LibClient, requestRange, serveRoot, TOKEN_HOST } from "./libraries.ts";
 import { openLink } from "./session.ts";
-import { shellCommand } from "./config.ts";
+import { shellCommand, windowConfig } from "./config.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -25,6 +25,8 @@ export interface WebOptions {
     host?: string;
     /** A session to show (started if there is none): closing the page leaves it running. */
     session?: string;
+    /** Tell each window the user's configuration (its keys: src/server/config.ts). */
+    config?: boolean;
 }
 
 export function serve(opts: WebOptions): Promise<{ url: string; close(): void }> {
@@ -78,6 +80,8 @@ export function serve(opts: WebOptions): Promise<{ url: string; close(): void }>
     });
     const bridges = new Set<Link>();
     wss.on("connection", async (ws) => {
+        // (The configuration first, read again for each window: the command line's server only.)
+        if (opts.config) ws.send(JSON.stringify({ t: "config", ...windowConfig() }));
         // (Messages the page sends before its link is up: kept for it.)
         const early: string[] = [];
         ws.on("message", (data) => early.push(String(data)));
@@ -146,7 +150,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         },
     });
     const command = await shellCommand({ ...(values.command ? { command: values.command } : {}), update: !!values.update });
-    const { url } = await serve({ port: Number(values.port ?? 0), command, ...(values.dir ? { cwd: resolve(values.dir) } : {}), ...(values.session ? { session: values.session } : {}) });
+    const { url } = await serve({ config: true, port: Number(values.port ?? 0), command, ...(values.dir ? { cwd: resolve(values.dir) } : {}), ...(values.session ? { session: values.session } : {}) });
     console.error(`buche: ${url} (shell: ${command}${values.session ? `, session ${values.session}` : ""})`);
     if (values.open) {
         const { spawn } = await import("node:child_process");
