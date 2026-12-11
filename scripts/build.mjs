@@ -103,6 +103,8 @@ async function buildAll() {
     writeFileSync(join(root, "dist/index.html"), pageHtml());
     copyFileSync(join(root, "electron/preload.cjs"), join(root, "dist/electron/preload.cjs"));
     copyFileSync(join(root, "electron/webview-preload.cjs"), join(root, "dist/electron/webview-preload.cjs"));
+    // (The app icon: assets/buche.svg, rasterized by hand into buche.png; nativeImage reads SVG only on Linux.)
+    copyFileSync(join(root, "assets/buche.png"), join(root, "dist/electron/buche.png"));
 }
 
 await buildAll();

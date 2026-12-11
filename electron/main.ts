@@ -8,7 +8,7 @@
 import { appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session as sessions, webContents, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, session as sessions, webContents, type WebContents } from "electron";
 import type { Link } from "../src/server/bridge.ts";
 import { LibClient, requestRange, serveRoot, TOKEN_HOST } from "../src/server/libraries.ts";
 import { openLink } from "../src/server/session.ts";
@@ -62,6 +62,12 @@ function linkFor(session: boolean): Promise<Link> {
     });
 }
 
+/** The app icon (assets/buche.png, copied next to this bundle by the build). */
+let icon: Electron.NativeImage | undefined;
+function appIcon(): Electron.NativeImage {
+    return (icon ??= nativeImage.createFromPath(join(__dirname, "buche.png")));
+}
+
 /** A window: the session's (the first one, with --session: it takes it), or a shell of its own
  *  (Cmd+N: a second window on the session would take it from the first). */
 async function open(session = true): Promise<void> {
@@ -70,6 +76,7 @@ async function open(session = true): Promise<void> {
         height: 720,
         backgroundColor: "#15171b",
         title: "buche",
+        icon: appIcon(),
         webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: false, webviewTag: true },
     });
     guardWindow(win.webContents);
@@ -339,6 +346,9 @@ app.on("web-contents-created", (_e, contents) => {
 });
 
 app.whenReady().then(() => {
+    // (The Dock tile on macOS, before any window, so Electron's own icon doesn't flash; elsewhere,
+    // each window's icon.)
+    app.dock?.setIcon(appIcon());
     // (Webpages ask for nothing: no camera, no notifications, no location...)
     const web = sessions.fromPartition(WEB_PARTITION);
     web.setPermissionRequestHandler((_c, _p, done) => done(false));
