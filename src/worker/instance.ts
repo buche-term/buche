@@ -589,7 +589,8 @@ export class Instance {
             id, child, handlers: new Map(), kids: [], changed, visited, sheets, left: child.limit, own: 0, cut: false, seq: ++this.renders,
             prev: old && old.gen === this.gen && old.limit === child.limit ? old.memos : new Map(), next: new Map(), frames: [],
         };
-        const ctx = this.ctxFor(child, spec, local);
+        const extra: { css?: string } = {};
+        const ctx = this.ctxFor(child, spec, local, extra);
         let tree: VNode[];
         try {
             const result = def.render(this.expose(child.node, child.address === ""), ctx);
@@ -603,12 +604,15 @@ export class Instance {
             tree.push({ t: "div", p: { class: "buche-truncated" }, c: [`… cut here: more than ${child.limit} nodes`] });
             this.env.post({ type: "truncated", inst: this.id, boundary: id, limit: child.limit });
         }
-        const out = JSON.stringify(tree);
+        // (Its sheet: its component's, and what this drawing added (`ctx.style`).)
+        const css = extra.css ? (def.style ? `${def.style}\n${extra.css}` : extra.css) : def.style;
+        const sheet = extra.css ? sheetKey(css!) : def.sheet;
+        const out = `${sheet ?? ""}|${JSON.stringify(tree)}`;
         if (!old || old.out !== out || old.gen !== this.gen) {
-            if (def.sheet && !this.env.sheetSent(def.sheet)) {
-                sheets[def.sheet] = def.style!;
+            if (sheet && !this.env.sheetSent(sheet)) {
+                sheets[sheet] = css!;
             }
-            changed.push({ id, comp: spec.name, ...(def.sheet ? { sheet: def.sheet } : {}), tree });
+            changed.push({ id, comp: spec.name, ...(sheet ? { sheet } : {}), tree });
         }
         if (!old && this.aliases.has(id)) {
             this.firstDrawn.set(id, r.handlers);
@@ -858,7 +862,7 @@ export class Instance {
         return null;
     }
 
-    private ctxFor(child: Child, spec: Spec, local: Json | undefined): unknown {
+    private ctxFor(child: Child, spec: Spec, local: Json | undefined, extra?: { css?: string }): unknown {
         /** `render`'s arguments: a path (or a handle), then options: `{component, limit}`. */
         const markerOf = (args: unknown[]): Marker => {
             const last = args[args.length - 1];
@@ -984,6 +988,15 @@ export class Instance {
             },
             send(message: unknown) {
                 commit({ message });
+            },
+            /** A style sheet for this drawing, after its component's (while rendering only: the
+             *  last one given stands). Each distinct sheet is kept by the page: for sheets that
+             *  change rarely (a node's own), not for animating (use `style` props for that). */
+            style(css: unknown) {
+                if (!extra || !self.rendering) {
+                    throw new Error("ctx.style: while rendering only");
+                }
+                extra.css = typeof css === "string" && css ? css : undefined;
             },
             /** Put text on the clipboard (honoured shortly after a user event, only). */
             copy(text: unknown) {

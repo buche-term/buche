@@ -37,6 +37,7 @@ const BUNDLED = {
     "buche:editor": ["src/components/editor/index.ts"],
     "buche:agent": ["src/components/agent/index.ts"],
     "buche:webpage": ["src/components/webpage/index.ts"],
+    "buche:html": ["src/components/html/index.ts"],
     "buche:entry": ["src/components/shell/index.ts", "entry"],
     "buche:prompt": ["src/components/shell/index.ts", "prompt"],
     "buche:nest": ["src/components/shell/index.ts", "nest"],

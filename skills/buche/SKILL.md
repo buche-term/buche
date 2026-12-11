@@ -1,6 +1,6 @@
 ---
 name: buche
-description: Write programs that draw interactive interfaces in the buche terminal, over its raw JSON protocol on file descriptor 3 ($BUCHE_FD). Covers detecting buche, the handshake (ack/welcome), sending a state and JSON Patches, defining confined components ((node, ctx) => tree), handling messages from the interface, the default components (buche:table, buche:editor, buche:agent, buche:json, buche:carreau, buche:pty), tabs, closing, extra views, pipelines, frame components (sandboxed iframes), libraries and blobs (video, images, streams of frames by byte range). Use when writing or debugging any program, in any language, meant to show more than text in buche, or when asked how buche's protocol works.
+description: Write programs that draw interactive interfaces in the buche terminal, over its raw JSON protocol on file descriptor 3 ($BUCHE_FD). Covers detecting buche, the handshake (ack/welcome), sending a state and JSON Patches, defining confined components ((node, ctx) => tree), handling messages from the interface, the default components (buche:table, buche:editor, buche:agent, buche:html, buche:json, buche:carreau, buche:pty), tabs, closing, extra views, pipelines, frame components (sandboxed iframes), libraries and blobs (video, images, streams of frames by byte range). Use when writing or debugging any program, in any language, meant to show more than text in buche, or when asked how buche's protocol works.
 ---
 
 # Programming for buche
@@ -150,6 +150,9 @@ What `ctx` offers:
   never sent to you), `ctx.state` / `ctx.setState(v)` (ephemeral, per drawing).
 - **Time**: `ctx.after(ms, fn)`: `fn(node, ctx)` in about `ms` (50 at least); returns a cancel
   function. Coarse on purpose.
+- **A style sheet of the node's own**: `ctx.style(css)` while rendering: added after the
+  component's `style`, for this drawing only (one that changes rarely: each distinct sheet is
+  kept by the page).
 - Also: `ctx.copy(text)` (clipboard, shortly after a user action), `ctx.memo(key, deps, fn)`
   (skip redrawing a subtree, for big lists), `ctx.ended`, `ctx.params`, `ctx.path`,
   `ctx.isHandle(v)`.
@@ -183,6 +186,10 @@ Available in every scope, never sent. In brief (all parameters in `references/co
   buttons), `user`, `notice`. Tells you `{agent: "stop" | "permission", ...}`.
 - **`buche:webpage`**: a web page, embedded: `{url}`. Tells you `{webpage: "page", url, title,
   icon}` as it changes (name your `$tab` with it); the page itself can't reach you.
+- **`buche:html`**: HTML with a style sheet, no component to write: `{style?, content}`,
+  `content` being text, `{html: "<p>..."}`, `{tag, attributes?, children?}`, `{component:
+  node}` (a nested node, its own component), or a list. Event attributes take
+  `"message:name#id"`: it sends you `{html: name, id, event}`.
 - **`buche:json`**: any JSON, laid out plainly (keys and values); nested nodes naming a
   component are drawn by it. The default for nodes without a component.
 - **`buche:carreau`**: a tiling workspace (panes, tabs, splits, floating windows, drag and drop).

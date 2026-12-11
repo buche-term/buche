@@ -109,6 +109,39 @@ that block alone. Give blocks an `$id`.
 
 Messages: `{agent: "stop"}`, `{agent: "permission", id, allow}`.
 
+## `buche:html`
+
+HTML, given as is, with a style sheet of its own: for a one-off view where writing a
+component would be overkill.
+
+```json
+{"$component": "buche:html",
+ "style": ".card { padding: 4px 8px; border: 1px solid var(--bu-border); } .on { color: var(--bu-ok); }",
+ "content": [
+   {"tag": "div", "attributes": {"class": "card"}, "children": [
+     {"html": "<b>build</b> <span class='on'>passing</span>"},
+     {"tag": "button", "attributes": {"onclick": "message:rebuild#main"}, "children": "Rebuild"}]},
+   {"component": {"$component": "buche:table", "rows": [{"name": "a.txt"}]}}]}
+```
+
+Node:
+
+- `style`: a style sheet, for this node's drawing only (nested components are out of its
+  reach). It may change; each distinct sheet is kept by the page, so don't animate with it.
+- `content`: HTML, which is any of
+  - a string: text;
+  - `{"html": "<p>markup</p>"}`: markup, parsed leniently;
+  - `{"tag", "attributes"?, "children"?}`: an element; `children` is HTML, or a list of them;
+  - `{"component": node}`: a node drawn by its own `$component` (`buche:json` if none), as a
+    boundary of its own: a nested `buche:html`, a table...;
+  - a list of them.
+
+Event attributes (`onclick`, `oninput`, `onchange`, `onkeydown`...) take one kind of value:
+`"message:<name>"` or `"message:<name>#<id>"`. The event then sends you
+`{html: name, id?, event}`, `event` being the event as data (`type`, `key`, modifiers,
+`value`, `checked`, `x`/`y`...). Any other value is dropped, as is whatever the page refuses of
+any component (scripts, iframes, `javascript:` URLs, forms).
+
 ## `buche:json`
 
 The default for a node without `$component` (or with an unknown one): the value laid out
