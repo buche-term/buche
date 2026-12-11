@@ -5,6 +5,7 @@
 import { copyFileSync, readFileSync, watch as watchDir, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import * as esbuild from "esbuild";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -18,7 +19,13 @@ const browser = { bundle: true, format: "iife", platform: "browser", target: "es
  *  module's export by that name). */
 async function component(entry, name = "default") {
     const out = await esbuild.build({ ...browser, entryPoints: [join(root, entry)], write: false, globalName: "__component" });
-    return `(() => { ${out.outputFiles[0].text}; return __component[${JSON.stringify(name)}]; })()`;
+    // (SES rejects source holding `<!--` or `-->` (HTML comments, in browsers' sloppy scripts),
+    // even in a string or a regular expression, as parsers of HTML and markdown have them:
+    // escaped, they mean the same there. Checked: it must still compile.)
+    const text = out.outputFiles[0].text.replace(/<!--/g, "<\\!--").replace(/-->/g, "--\\>");
+    const source = `(() => { ${text}; return __component[${JSON.stringify(name)}]; })()`;
+    new vm.Script(source, { filename: entry });
+    return source;
 }
 
 /** The stdlib's bundled components: name -> source. */
@@ -28,6 +35,8 @@ const BUNDLED = {
     "buche:pty-line": ["src/components/pty/index.ts", "line"],
     "buche:table": ["src/components/table/index.ts"],
     "buche:editor": ["src/components/editor/index.ts"],
+    "buche:agent": ["src/components/agent/index.ts"],
+    "buche:webpage": ["src/components/webpage/index.ts"],
     "buche:entry": ["src/components/shell/index.ts", "entry"],
     "buche:prompt": ["src/components/shell/index.ts", "prompt"],
     "buche:nest": ["src/components/shell/index.ts", "nest"],
@@ -92,6 +101,7 @@ async function buildAll() {
     ]);
     writeFileSync(join(root, "dist/index.html"), pageHtml());
     copyFileSync(join(root, "electron/preload.cjs"), join(root, "dist/electron/preload.cjs"));
+    copyFileSync(join(root, "electron/webview-preload.cjs"), join(root, "dist/electron/webview-preload.cjs"));
 }
 
 await buildAll();

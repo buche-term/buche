@@ -1,0 +1,42 @@
+{
+    "$component": "buche:agent",
+    "status": "working",
+    "stats": "12.4s · 3.1k tokens",
+    "blocks": [
+        { "$id": "u1", "type": "user", "text": "Why does the table's selection ring start after the dot?" },
+        {
+            "$id": "t1",
+            "type": "thinking",
+            "done": true,
+            "text": [
+                "The ring's left edge is drawn on `.first`, which is column 0.\nBut the check cell comes before column 0.",
+                "So the edge should go on whichever cell starts the row."
+            ]
+        },
+        {
+            "$id": "m1",
+            "type": "markdown",
+            "text": "## The cause\n\nThe left edge is drawn on the cell marked **`first`**, which was *always* column 0 ([the code](https://example.com/table.ts)).\n\n- the check cell gets ~~nothing~~ the top and bottom lines\n- [x] found it\n- [ ] fix the header too\n\n> A quote, with `code`\n> on two lines.\n\n| Cell | Before | After |\n|:-----|:------:|------:|\n| check | top, bottom | left |\n| x | top, bottom | right |\n\n```ts\nconst first = c === 0 && !checkboxes; // the first cell\nfunction cls(n: number): string {\n    return n > 1 ? `many ${n}` : \"one\";\n}\n```\n\nAn escaped \\*star\\*, an entity &amp; a bare URL: https://buche.dev"
+        },
+        { "$id": "x1", "type": "tool", "id": "x1", "name": "Bash", "title": "Run the table tests", "input": "node --test tests/e2e/table.e2e.mjs 2>&1 | grep -E \"^# (pass|fail)\" # count", "output": "✔ table: draws the rows\n✔ table: the cursor moves\nℹ tests 7\nℹ pass 7\nℹ fail 0", "status": "ok", "meta": "9.7s" },
+        { "$id": "x2", "type": "tool", "name": "Read", "icon": "👁", "title": "src/components/table/index.ts", "status": "ok" },
+        {
+            "$id": "x3",
+            "type": "tool",
+            "name": "Edit",
+            "icon": "✏️",
+            "title": "src/components/table/index.ts",
+            "diff": {
+                "before": "a\nb\nc\nd\ncheckboxes ? h(\"td\", { class: \"check\" })\ne\nf\ng\nh",
+                "after": "a\nb\nc\nd\ncheckboxes ? h(\"td\", { class: \"check first\" })\ne\nf\ng\nh"
+            },
+            "status": "ok"
+        },
+        { "$id": "x4", "type": "tool", "id": "x4", "name": "Grep", "input": { "pattern": "row-cur", "path": "src", "context": 2 }, "output": "error: no such directory: src", "status": "error" },
+        { "$id": "x5", "type": "tool", "id": "x5", "name": "Bash", "input": "rm -rf dist && npm run build", "status": "pending", "ask": true },
+        { "$id": "x6", "type": "tool", "id": "x6", "name": "Bash", "input": "npm run e2e", "status": "running" },
+        { "$id": "c1", "type": "code", "language": "python", "title": "fib.py", "lineNumbers": true, "code": "def fib(n: int) -> int:\n    # the slow way\n    return n if n < 2 else fib(n - 1) + fib(n - 2)\n\nprint([fib(i) for i in range(10)])" },
+        { "$id": "n1", "type": "notice", "level": "warn", "text": "Usage limit reached", "detail": "Resets at 3pm." },
+        { "$id": "t2", "type": "thinking", "text": "Now the e2e tests. They should pass, but the header row changed too, so let me look at the header assertions in table.e2e.mjs" }
+    ]
+}

@@ -3,6 +3,7 @@
 // (src/server/web.ts), or Electron's preload (`window.bucheBridge`).
 
 import { createHost } from "../host/host.ts";
+import type { OpenDetail } from "../host/links.ts";
 import { defaultWorkers, mountPage } from "../host/theme.ts";
 import { type FromBridge, Session, type ToBridge } from "./session.ts";
 
@@ -139,5 +140,21 @@ session.onStolen = (yes) => {
     document.body.append(stolen);
     button.focus();
 };
+// (Links in components, and from webpages (src/host/links.ts): a webpage tab, beside the cell
+// they came from: its workspace key is its content's `data-tab`, the innermost on the way.)
+const cellOf = (e: Event): string | null => {
+    for (const n of e.composedPath()) {
+        if (n instanceof HTMLElement && n.classList.contains("carreau-content") && n.dataset.tab) return n.dataset.tab;
+    }
+    return null;
+};
+window.addEventListener("buche-open", (e) => {
+    const { url, background } = (e as CustomEvent<OpenDetail>).detail ?? {};
+    if (typeof url === "string") session.openWeb(url, cellOf(e), !!background);
+});
+window.addEventListener("buche-webpage", (e) => {
+    const key = cellOf(e);
+    if (key) session.webpageChanged(key, (e as CustomEvent).detail ?? {});
+});
 bridge.onMessage((m) => session.receive(m));
 window.addEventListener("beforeunload", () => session.close());

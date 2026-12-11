@@ -88,7 +88,7 @@ export type Emit = (el: Element, rec: GRec, type: string, data: EventData) => vo
 
 const RESIZE_MS = 100;
 const DRAG_FRAME_MS = 16;
-const FOCUSABLE = "input, textarea, select, button, a[href], [tabindex], [contenteditable], iframe";
+const FOCUSABLE = "input, textarea, select, button, a[href], [tabindex], [contenteditable], iframe, webview";
 
 export const SPECIAL_PROPS = new Set(["drag", "keys", "focus", "remeasure", "measure", "stick", "wheel", "reveal"]);
 
@@ -175,16 +175,21 @@ export function holdsFocus(el: Element): boolean {
     return false;
 }
 
+/** Focus `el`: whether it took it (one hidden, disabled, or not drawn doesn't). */
+function tryFocus(el: Element): boolean {
+    if (!(el instanceof HTMLElement)) return false;
+    el.focus({ preventScroll: true });
+    return holdsFocus(el);
+}
+
 /** Focus `el`, or the first thing in it that takes the focus (through shadow roots). */
 export function focusDeep(el: Element): boolean {
-    if (el instanceof HTMLElement && el.matches(FOCUSABLE)) {
-        el.focus({ preventScroll: true });
+    if (el.matches?.(FOCUSABLE) && tryFocus(el)) {
         return true;
     }
-    const found = el.querySelector<HTMLElement>(FOCUSABLE);
-    if (found) {
-        found.focus({ preventScroll: true });
-        return true;
+    // (Not merely the first that matches: it may be hidden (a webpage's address bar, closed).)
+    for (const found of el.querySelectorAll(FOCUSABLE)) {
+        if (tryFocus(found)) return true;
     }
     for (const host of el.querySelectorAll("*")) {
         if (host.shadowRoot && focusDeep(host.shadowRoot as unknown as Element)) {
@@ -410,6 +415,11 @@ export class Gestures {
         const st = this.resizeState.get(el) ?? { timer: null, last: 0, size: "", sent: 0 };
         this.resizeState.set(el, st);
         if (st.size === key) {
+            // (Back to the size last sent before a pending one went: that one is stale.)
+            if (st.timer) {
+                clearTimeout(st.timer);
+                st.timer = null;
+            }
             return;
         }
         const send = () => {
@@ -484,6 +494,9 @@ export class Gestures {
 
     private onKey = (e: KeyboardEvent) => {
         const chord = chordOf(e);
+        // (Chords an element where the key happens keeps for itself (`data-own-keys`, space
+        // separated: a native's text field keeps Cmd+Left), but from a mode (held, or taking all).)
+        const owned = e.composedPath().some((n) => n instanceof Element && (n.getAttribute("data-own-keys") ?? "").split(" ").includes(chord));
         for (const el of [...this.keyEls].reverse()) {
             if (!el.isConnected) {
                 this.keyEls.delete(el);
@@ -514,7 +527,7 @@ export class Gestures {
                 const a = document.activeElement;
                 if (field?.isConnected && (!a || a === document.body)) quietFocus(field);
             }
-            if (!rec || !(spec.all || held || starts || (e.type === "keydown" && spec.chords?.includes(chord)))) {
+            if (!rec || !(spec.all || held || starts || (!owned && e.type === "keydown" && spec.chords?.includes(chord)))) {
                 continue;
             }
             e.preventDefault();

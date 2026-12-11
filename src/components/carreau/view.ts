@@ -567,6 +567,7 @@ export class CarreauView implements DndHost {
      * that side of the anchor's (out of streams; made if none); `sleft`... (`sl`...): a new pane
      * on that side; `float`/`pop` (`f`): a floating window; any other name: the pane of that
      * name (made, on the right, if none). False: not placed (then, the focused pane).
+     * `outer: true`: the anchor, if in a stream, is the stream's tab (`tab`: beside it, not in it).
      */
     private placeHint(id: string, place: Record<string, unknown>): boolean {
         const ALIAS: Record<string, string> = { l: "left", r: "right", u: "up", d: "down", sl: "sleft", sr: "sright", su: "sup", sd: "sdown", f: "float" };
@@ -575,7 +576,9 @@ export class CarreauView implements DndHost {
         const isPrompt = place.prompt === true;
         const title = plainText(this.info[id]?.label ?? "") || id;
         const tab: Tab = isPrompt ? promptTab(id, title) : { id, title };
-        const anchorTab = typeof place.anchor === "string" && this.ws.findTab(place.anchor) ? place.anchor : null;
+        const anchored = typeof place.anchor === "string" && this.ws.findTab(place.anchor) ? place.anchor : null;
+        let anchorTab = anchored;
+        for (let up = anchorTab && place.outer === true ? this.streamTab(anchorTab) : null; up && up !== anchorTab; up = this.streamTab(up)) anchorTab = up;
         const at = anchorTab ? this.ws.findTab(anchorTab) : null;
         const focus = place.focus !== false;
         const newPane = (): PaneNode => ({ type: "pane", id: `p-${id}`, weight: 1, active: 0, tabs: [structuredClone(tab)] }) as PaneNode;

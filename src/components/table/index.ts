@@ -635,14 +635,14 @@ tr:hover > .gut .plus { opacity: 1; }
             "tr",
             { class: [cur.r === HEADER && cur.c === ROW ? "row-cur" : "", gapAt === 0 ? "gap strong" : ""].join(" ") },
             insertable && live ? h("th", { class: "gut" }, plus(0)) : null,
-            checkboxes ? h("th", { class: "check", "data-at": `k:${HEADER}` }, h("span", { class: `dot ${markedShown && markedShown === n ? "all" : markedShown ? "some" : ""}` })) : null,
+            checkboxes ? h("th", { class: "check first", "data-at": `k:${HEADER}` }, h("span", { class: `dot ${markedShown && markedShown === n ? "all" : markedShown ? "some" : ""}` })) : null,
             columns.map((col, c) => {
                 const sorted = sort?.key === col.key;
                 return h(
                     "th",
                     {
                         key: col.key,
-                        class: ["col", sorted ? "sorted" : "", cur.r === HEADER && cur.c === c ? "cur" : ""].join(" "),
+                        class: ["col", c === 0 && !checkboxes ? "first" : "", c === nc - 1 && !rowDelete ? "last" : "", sorted ? "sorted" : "", cur.r === HEADER && cur.c === c ? "cur" : ""].join(" "),
                         style: { "text-align": align(col), ...(col.width ? { width: col.width } : {}) },
                         "data-at": `h:${c}`,
                         ...(cur.r === HEADER && cur.c === c ? { reveal: model.v } : {}),
@@ -651,7 +651,7 @@ tr:hover > .gut .plus { opacity: 1; }
                     sortable ? h("span", { class: "sort" }, sorted ? icon(sort!.dir === 1 ? "up" : "down") : "") : null,
                 );
             }),
-            rowDelete ? h("th", { class: "x" }) : null,
+            rowDelete ? h("th", { class: "x last" }) : null,
         );
 
         // (Each row is memoized on what it's drawn from: a cursor move draws two rows again, not
@@ -682,13 +682,13 @@ tr:hover > .gut .plus { opacity: 1; }
                 "tr",
                 { key, class: cls, ...(isCur && cur.c === ROW ? { reveal: model.v } : {}) },
                 insertable && live ? h("td", { class: "gut", "data-at": `g:${r}` }, plus(r + 1)) : null,
-                checkboxes ? h("td", { class: "check", "data-at": `k:${r}` }, h("span", { class: "dot" })) : null,
+                checkboxes ? h("td", { class: "check first", "data-at": `k:${r}` }, h("span", { class: "dot" })) : null,
                 columns.map((col, c) => {
                     const editing = e && e.r === r && e.c === c;
                     const here = isCur && cur.c === c;
                     const props: Record<string, unknown> = {
                         key: col.key,
-                        class: [c === 0 ? "first" : "", c === nc - 1 ? "last" : "", here ? "cur" : "", inSel && s!.c0 !== ROW && c >= s!.c0 && c <= s!.c1 ? "sel" : "", editing ? "editing" : ""]
+                        class: [c === 0 && !checkboxes ? "first" : "", c === nc - 1 && !rowDelete ? "last" : "", here ? "cur" : "", inSel && s!.c0 !== ROW && c >= s!.c0 && c <= s!.c1 ? "sel" : "", editing ? "editing" : ""]
                             .filter(Boolean)
                             .join(" "),
                         style: { "text-align": align(col) },
@@ -714,7 +714,7 @@ tr:hover > .gut .plus { opacity: 1; }
                     }
                     return h("td", props, display(row?.[col.key], col, row));
                 }),
-                rowDelete ? h("td", { class: "x" }, h("button", { class: "row-x", tabindex: -1, title: "Delete row", "data-at": `x:${r}` }, icon("close"))) : null,
+                rowDelete ? h("td", { class: "x last" }, h("button", { class: "row-x", tabindex: -1, title: "Delete row", "data-at": `x:${r}` }, icon("close"))) : null,
             );
         }
         if (!n) {

@@ -1,6 +1,6 @@
 ---
 name: buche
-description: Write programs that draw interactive interfaces in the buche terminal, over its raw JSON protocol on file descriptor 3 ($BUCHE_FD). Covers detecting buche, the handshake (ack/welcome), sending a state and JSON Patches, defining confined components ((node, ctx) => tree), handling messages from the interface, the default components (buche:table, buche:editor, buche:json, buche:carreau, buche:pty), tabs, closing, extra views, pipelines, frame components (sandboxed iframes), libraries and blobs (video, images, streams of frames by byte range). Use when writing or debugging any program, in any language, meant to show more than text in buche, or when asked how buche's protocol works.
+description: Write programs that draw interactive interfaces in the buche terminal, over its raw JSON protocol on file descriptor 3 ($BUCHE_FD). Covers detecting buche, the handshake (ack/welcome), sending a state and JSON Patches, defining confined components ((node, ctx) => tree), handling messages from the interface, the default components (buche:table, buche:editor, buche:agent, buche:json, buche:carreau, buche:pty), tabs, closing, extra views, pipelines, frame components (sandboxed iframes), libraries and blobs (video, images, streams of frames by byte range). Use when writing or debugging any program, in any language, meant to show more than text in buche, or when asked how buche's protocol works.
 ---
 
 # Programming for buche
@@ -178,6 +178,11 @@ Available in every scope, never sent. In brief (all parameters in `references/co
   placeholder?, lineNumbers?, wrap?, tabSize?, maxRows?, focus?}`. Tells you
   `{editor: "change" | "save" (Mod+S) | "submit" (Mod+Enter), value}`; a new `value` from you
   replaces the text.
+- **`buche:agent`**: an AI agent's output: `{blocks: [...], status?}`, blocks by `type`:
+  `markdown`, `code` (highlighted), `thinking`, `tool` (input, diff, output, permission
+  buttons), `user`, `notice`. Tells you `{agent: "stop" | "permission", ...}`.
+- **`buche:webpage`**: a web page, embedded: `{url}`. Tells you `{webpage: "page", url, title,
+  icon}` as it changes (name your `$tab` with it); the page itself can't reach you.
 - **`buche:json`**: any JSON, laid out plainly (keys and values); nested nodes naming a
   component are drawn by it. The default for nodes without a component.
 - **`buche:carreau`**: a tiling workspace (panes, tabs, splits, floating windows, drag and drop).
@@ -210,7 +215,8 @@ Available in every scope, never sent. In brief (all parameters in `references/co
   `{"type": "state", "scope": ["views"], "state": {"cells": {"log": {"$component": ...,
   "$place": {"zone": "tab"}, "$tab": {"label": "log"}}}}}`. `$place.zone`: `inline`, `tab`,
   `left`/`right`/`up`/`down` (the pane on that side), `sleft`/... (a new pane), `float`, `pop`,
-  or a pane's name. When the user closes one, you get `{"type": "message", "scope": ["views"],
+  or a pane's name. `$place.outer: true`: placed from where your command runs but out of the
+  shell's stream (a `tab` beside the stream's tab, not in it). When the user closes one, you get `{"type": "message", "scope": ["views"],
   "data": {"carreau": "close", "cells": ["log"]}}`: remove it from that state.
 
 ## 7. Receiving: the read loop

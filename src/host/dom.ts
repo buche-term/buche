@@ -31,6 +31,7 @@
 import type { EventData, Overlay, OverlayEntry, Rendered, VEl, VHandler, VNode } from "../core/protocol.ts";
 import { boundaryId } from "../core/protocol.ts";
 import { chordOf } from "../core/chords.ts";
+import { catchLinks } from "./links.ts";
 import { isRootPath } from "../core/frames.ts";
 import type { Json } from "../core/types.ts";
 import { focusIsQuiet, Gestures, type GRec, type KeySummary, SPECIAL_PROPS, snapshot } from "./gestures.ts";
@@ -241,6 +242,7 @@ export class Dom {
         });
         this.base.replaceSync(BASE_CSS);
         this.pause.replaceSync(PAUSE_CSS);
+        catchLinks(container);
     }
 
     begin(): void {

@@ -8,7 +8,7 @@
 import { appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { app, BrowserWindow, dialog, ipcMain, Menu, protocol } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session as sessions, type WebContents } from "electron";
 import type { Link } from "../src/server/bridge.ts";
 import { LibClient, requestRange, serveRoot, TOKEN_HOST } from "../src/server/libraries.ts";
 import { openLink } from "../src/server/session.ts";
@@ -31,6 +31,9 @@ process.on("uncaughtException", (err: NodeJS.ErrnoException) => {
         } catch {}
         return;
     }
+    try {
+        process.stderr.write(`buche (main): ${err?.stack ?? err}\n`);
+    } catch {}
     dialog.showErrorBox("A JavaScript error occurred in the main process", String(err?.stack ?? err));
 });
 
@@ -67,8 +70,9 @@ async function open(session = true): Promise<void> {
         height: 720,
         backgroundColor: "#15171b",
         title: "buche",
-        webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: false },
+        webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: false, webviewTag: true },
     });
+    guardWindow(win.webContents);
     const id = win.webContents.id;
     let bridge: Link;
     try {
@@ -107,7 +111,73 @@ async function open(session = true): Promise<void> {
 
 ipcMain.on("bridge", (e, m) => bridges.get(e.sender.id)?.send(m));
 
+/** Web pages only (and blank). */
+const isWeb = (url: string) => /^https?:\/\//i.test(url) || url === "about:blank";
+
+/** The window's page goes nowhere (a link in it is the page's to open, as a webpage tab:
+ *  src/host/links.ts) and opens no windows. Its webviews (`buche:webpage`: src/natives/
+ *  webpage.ts) are web pages and nothing else: no Node, sandboxed, isolated, in their session,
+ *  with the guest preload that hands buche's keys over, whatever the page asked for. */
+function guardWindow(contents: WebContents): void {
+    contents.on("will-navigate", (e) => e.preventDefault());
+    contents.setWindowOpenHandler(() => ({ action: "deny" }));
+    contents.on("will-attach-webview", (e, prefs, params) => {
+        for (const k of Object.keys(prefs)) delete (prefs as Record<string, unknown>)[k];
+        Object.assign(prefs, {
+            preload: join(__dirname, "webview-preload.cjs"),
+            nodeIntegration: false,
+            nodeIntegrationInSubFrames: false,
+            contextIsolation: true,
+            sandbox: true,
+            webSecurity: true,
+            allowRunningInsecureContent: false,
+        });
+        if (params.partition !== WEB_PARTITION || !isWeb(params.src ?? "about:blank")) e.preventDefault();
+    });
+}
+
+const WEB_PARTITION = "persist:buche-web";
+
+/** A webview's contents: http(s) only; new windows (a middle click, a Mod+click, a link to a new
+ *  window) go to the page that holds it, which opens them as tabs (by `disposition`). */
+function guardWebview(contents: WebContents): void {
+    const deny = (e: { preventDefault(): void }, url: string) => !isWeb(url) && e.preventDefault();
+    contents.on("will-navigate", deny);
+    contents.on("will-redirect", deny);
+    contents.setWindowOpenHandler(({ url, disposition }) => {
+        const host = contents.hostWebContents;
+        if (host && !host.isDestroyed() && isWeb(url)) host.send("webview-open", { id: contents.id, url, disposition });
+        return { action: "deny" };
+    });
+}
+
+/** The most a favicon may weigh. */
+const FAVICON_MAX = 256 * 1024;
+
+// (A webpage's favicon, for its tab's icon: fetched here, in the webpages' session, as the page
+// can't (another origin). An image, small: `{mimetype, base64}`; or null.)
+ipcMain.handle("webview-favicon", async (e, url: unknown) => {
+    if (!bridges.has(e.sender.id) || typeof url !== "string" || !/^https?:\/\//i.test(url)) return null;
+    try {
+        const res = await sessions.fromPartition(WEB_PARTITION).fetch(url, { signal: AbortSignal.timeout(5000) });
+        const mimetype = (res.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+        if (!res.ok || !/^image\/[\w.+-]+$/.test(mimetype)) return null;
+        const body = Buffer.from(await res.arrayBuffer());
+        return body.length && body.length <= FAVICON_MAX ? { mimetype, base64: body.toString("base64") } : null;
+    } catch {
+        return null;
+    }
+});
+
+app.on("web-contents-created", (_e, contents) => {
+    if (contents.getType() === "webview") guardWebview(contents);
+});
+
 app.whenReady().then(() => {
+    // (Webpages ask for nothing: no camera, no notifications, no location...)
+    const web = sessions.fromPartition(WEB_PARTITION);
+    web.setPermissionRequestHandler((_c, _p, done) => done(false));
+    web.setPermissionCheckHandler(() => false);
     protocol.handle("lib", async (req) => {
         const url = new URL(req.url);
         const token = url.host.match(TOKEN_HOST)?.[1]?.toLowerCase();

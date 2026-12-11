@@ -4,5 +4,6 @@
 import type { NativeFactory } from "../host/dom.ts";
 import { editor } from "./editor.ts";
 import { frame } from "./frame.ts";
+import { webpage } from "./webpage.ts";
 
-export const NATIVES: Record<string, NativeFactory> = { editor, frame };
+export const NATIVES: Record<string, NativeFactory> = { editor, frame, webpage };

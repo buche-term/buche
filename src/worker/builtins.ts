@@ -52,6 +52,6 @@ const source = (fn: Function, style?: string) =>
 export const BUILTINS: Record<string, string> = {
     "buche:json": source(json, JSON_STYLE),
     // (Bundled from src/components by scripts/build.mjs: one source each. buche:carreau,
-    // buche:pty and buche:pty-line, buche:table.)
+    // buche:pty and buche:pty-line, buche:table, buche:agent...)
     ...(typeof __BUCHE_BUNDLED__ === "object" ? __BUCHE_BUNDLED__ : {}),
 };

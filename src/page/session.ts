@@ -81,6 +81,8 @@ export interface Outbox {
 export type HostApi = Pick<Host, "boot" | "snapshot" | "patch" | "components" | "frames" | "ended">;
 
 const SCOPE = "cq";
+/** The window's own cells (webpages opened from links): keys `web/<n>`, drawn in the root scope. */
+const WEB = "web";
 
 /** buche's answer to a process's ack (`{"protocol": 1, "pid"?, "nonce"?}`). */
 export function welcome(ack: Json): Json {
@@ -100,6 +102,30 @@ function closingOf(node: Json | undefined): Json | undefined {
 function rootFor(token: string): string {
     if (typeof location === "undefined" || location.protocol === "file:") return `lib://${token}`;
     return `${location.protocol}//${token}.localhost${location.port ? `:${location.port}` : ""}`;
+}
+
+/** A URL's host, for a tab until its page has a title. */
+function hostOf(url: string): string {
+    try {
+        return new URL(url).host || url;
+    } catch {
+        return url;
+    }
+}
+
+/** What a webpage's tab says: where it is, its title, its icon; as last sent (JSON). */
+interface WebTab {
+    url: string;
+    title: string | null;
+    icon: Json;
+    shown: string;
+}
+
+/** A webpage's tab: its title (until it has one, its host), sans-serif; its favicon. */
+function webTab(web: WebTab): Obj {
+    const tab: Obj = { label: { parts: [{ text: web.title ?? hostOf(web.url), style: "sans" }] } };
+    if (web.icon) tab.icon = web.icon;
+    return tab;
 }
 
 /** A process the window shows: the shell, or one it relays. */
@@ -125,6 +151,11 @@ export class Session {
     private retentions = new Retentions();
     /** The workspace's cells, tabs and places, as sent (which keys there are). */
     private shown = { cells: new Set<string>(), tabs: new Set<string>(), places: new Set<string>(), closing: new Set<string>() };
+    /** The window's own webpage cells, by key: their URL as they go, their title. */
+    private webs = new Map<string, WebTab>();
+    private webN = 0;
+    /** The last tab opened behind from each cell: the next goes after it (in the order clicked). */
+    private behind = new Map<string, string>();
     /** How the window was arranged, from the session it reattaches to. */
     private restored: ViewState | null = null;
     private viewTimer: ReturnType<typeof setTimeout> | null = null;
@@ -162,6 +193,8 @@ export class Session {
             this.procs.clear();
             this.retentions.clear();
             this.shown = { cells: new Set(), tabs: new Set(), places: new Set(), closing: new Set() };
+            this.webs.clear();
+            this.behind.clear();
             this.restored = null;
             this.host.ended(false);
             this.onStolen(false);
@@ -563,6 +596,14 @@ export class Session {
             return;
         }
         if (!isObj(m) || typeof m.carreau !== "string" || !Array.isArray(m.cells)) return;
+        // (The window's own cells: closed here and now.)
+        if (m.carreau === "close") {
+            const ops = m.cells.filter((k): k is string => typeof k === "string" && this.webs.has(k)).flatMap((k) => {
+                this.webs.delete(k);
+                return this.removeCell([WEB], k.slice(WEB.length + 1));
+            });
+            if (ops.length) this.host.patch(ops);
+        }
         const byProc = new Map<string, { path: string[]; ids: string[] }>();
         for (const key of m.cells) {
             if (typeof key !== "string") continue;
@@ -575,6 +616,57 @@ export class Session {
             byProc.set(name, entry);
         }
         for (const { path, ids } of byProc.values()) this.send(path.slice(1), { carreau: m.carreau, cells: ids, ...(m.force === true ? { force: true } : {}) });
+    }
+
+    // ── The window's own cells: webpages ──────────────────────────────────────
+
+    /** Open `url` in a webpage tab of its own, beside the tab of the cell `anchor` (a link in it,
+     *  or in a stream it's in), or in the focused pane; shown, unless `background`. */
+    openWeb(url: string, anchor: string | null, background: boolean): void {
+        if (!this.booted) return;
+        const key = `${WEB}/${++this.webN}`;
+        const web: WebTab = { url, title: null, icon: null, shown: "" };
+        this.webs.set(key, web);
+        const k = formatPointer([key]);
+        const place: Obj = { zone: "tab", outer: true, focus: !background };
+        if (anchor) {
+            const last = this.behind.get(anchor);
+            place.anchor = background && last && this.webs.has(last) ? last : anchor;
+            if (background) this.behind.set(anchor, key);
+            else this.behind.delete(anchor);
+        }
+        this.shown.cells.add(key);
+        this.shown.tabs.add(key);
+        this.shown.places.add(key);
+        this.host.patch([
+            { op: "add", path: `/cells${k}`, value: { $component: "buche:webpage", url } },
+            { op: "add", path: `/tabs${k}`, value: webTab(web) },
+            { op: "add", path: `/places${k}`, value: place },
+        ]);
+    }
+
+    /** A webpage of the window's own went somewhere (`url`), has a title, or an icon (`null`:
+     *  none): its tab says so; and its cell, where it went (drawn again, it stays there). */
+    webpageChanged(key: string, change: { title?: unknown; url?: unknown; icon?: unknown }): void {
+        const web = this.webs.get(key);
+        if (!web) return;
+        const k = formatPointer([key]);
+        const ops: PatchOp[] = [];
+        if (typeof change.url === "string" && change.url !== web.url) {
+            web.url = change.url;
+            ops.push({ op: "replace", path: `/cells${k}/url`, value: web.url });
+            // (A new page: its title is to come; until then, where it is.)
+            web.title = null;
+        }
+        if (typeof change.title === "string" && change.title.trim()) web.title = change.title.trim();
+        if (change.icon === null || (isObj(change.icon) && change.icon.type === "image")) web.icon = change.icon;
+        const tab = webTab(web);
+        if (JSON.stringify(tab) !== web.shown) {
+            web.shown = JSON.stringify(tab);
+            this.shown.tabs.add(key);
+            ops.push({ op: "add", path: `/tabs${k}`, value: tab });
+        }
+        if (ops.length) this.host.patch(ops);
     }
 
     /** Take the session back from the window that took it. */

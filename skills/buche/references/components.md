@@ -70,6 +70,45 @@ to change it: a reload, a format).
 An editor needing plugins or behavior of its own (a language buche doesn't bundle, vim keys)
 is a frame component with its own CodeMirror (see `frames-and-libraries.md`).
 
+## `buche:agent`
+
+An AI agent's output: a transcript of blocks (markdown, code, thinking, tool calls and their
+results, the user's messages, notices). One component draws all of them, by the node's `type`;
+a transcript draws each block as a boundary of its own, so streaming into the last block redraws
+that block alone. Give blocks an `$id`.
+
+```json
+{"$component": "buche:agent", "status": "working", "stats": "12s · 3.1k tokens", "blocks": [
+  {"$id": "1", "type": "user", "text": "Fix the build"},
+  {"$id": "2", "type": "thinking", "text": "Let me look at the error first."},
+  {"$id": "3", "type": "tool", "id": "3", "name": "Bash", "input": "npm run build", "status": "running"},
+  {"$id": "4", "type": "markdown", "text": "The build **passes** now."}
+]}
+```
+
+- **transcript** (`type` absent, with `blocks`): `blocks`, `status` (`working`: a pulsing bar
+  and a stop button; `done`; `stopped`; `errored`), `stats` (a short text, top right).
+- **markdown** `{text}`: GFM (tables, strikethrough, task lists, bare URLs). Raw HTML shows as
+  text; images as their alt text. Links open as any link does in buche (see below).
+- **code** `{code, language?, title?, lineNumbers?}`, with a copy button. Highlighted: `js`,
+  `ts`, `jsx`, `tsx`, `python`, `json`, `css`, `html`, `rust`, `shell`, `diff` (and their usual
+  names and extensions); others plain. Fenced code in markdown is highlighted the same way.
+- **thinking** `{text, done?}`: collapsed, the end of the latest thought in its summary
+  ("Thinking…" until `done`). `text` may be a list of thoughts.
+- **tool** `{id?, name, title?, icon?, meta?, input?, language?, diff?, output?,
+  outputLanguage?, status?, ask?, open?, collapsed?}`: a card. `input` is a command (a string:
+  code, shell for Bash-like names, or `language`) or arguments (an object: a table). `diff`:
+  `{before, after}` (changed lines with one line of context) or a unified diff (a string).
+  `output`: one short line under the input, or a collapsed "Output · N lines" (open if the
+  status is `error`). `status`: `running` (the default without `output`), `ok`, `error`,
+  `denied`, `pending`. With `ask: true` and `pending`: Allow / Deny buttons, which send `{agent:
+  "permission", id, allow}` (`ask: {allow, deny}` relabels them). Without `input`, `diff` or
+  `output`, just the head (a file read: `{"name": "Read", "icon": "👁", "title": "a.py"}`).
+- **user** `{text}`: the user's message. **notice** `{text, detail?, level?}`: `error` (the
+  default), `warn` (a quota), `info` ("interrupted").
+
+Messages: `{agent: "stop"}`, `{agent: "permission", id, allow}`.
+
 ## `buche:json`
 
 The default for a node without `$component` (or with an unknown one): the value laid out
@@ -99,6 +138,27 @@ page): `{cols, rows, lines: [{$id, runs: [{t, s?}]}], cursor, modes, alt, title?
 draws every command's terminal output with it. It reports `{pty: "key", key, code,
 ...modifiers}`, `{pty: "paste", text}`, `{pty: "resize", cols, rows}`; the producer makes the
 bytes. A program would use it only to show a terminal it runs itself.
+
+## `buche:webpage`
+
+A web page, embedded: `{"$component": "buche:webpage", "url": "https://example.com"}` (http or
+https). It's the web's: the page can't talk to your program or the interface (no messages, no
+commits); only buche's own key bindings typed in it go to buche. buche tells your program what
+the page is as it changes: `{webpage: "page", url, title, icon}` (`icon`: its favicon, as a
+tab's icon, or null), for its `$tab` say. A link clicked in it loads in
+it; a middle click or a Mod+click (Cmd on macOS) opens a tab beside it, not shown. Mod+L shows
+an address bar (back, forward, the address: Enter goes, Escape leaves); Mod+Left/Right go back
+and forward (out of the page's text fields; elsewhere they still switch tabs). In buche's
+window (Electron) it's a `<webview>` in a session of its own, granted no permissions; in a
+browser, a sandboxed iframe (many sites refuse to be framed there).
+
+## Links
+
+A link (`<a href>`) clicked in any component never navigates buche's window: an http(s) one
+opens in a new tab (a `buche:webpage`, named after the page's title), beside the tab of the
+cell it's in (out of the stream, if the cell is in one), and shown; a middle click or a
+Mod+click opens it without showing it. Other links (mailto:, relative) do nothing. Your program
+is not told: to act on a click yourself, use a button or an `onClick` without `href`.
 
 ## The shell's own
 

@@ -95,6 +95,8 @@ export class Bridge implements Link {
 
     send(m: ToBridge): void {
         if (this.exited) return;
+        // (Closed: the window says goodbye as it unloads, after quitting closed it. Nothing more.)
+        if (m.t === "line" && (this.channel.writableEnded || this.channel.destroyed)) return;
         if (m.t === "kill") {
             this.child.kill("SIGKILL");
             return;
@@ -107,7 +109,7 @@ export class Bridge implements Link {
 
     /** Close the channel (the shell sees its end), then terminate it if it lingers. */
     close(): void {
-        if (this.exited) return;
+        if (this.exited || this.channel.writableEnded) return;
         this.send({ t: "line", m: { type: "close", stream: "feedback" } });
         this.channel.end();
         setTimeout(() => !this.exited && this.child.kill("SIGTERM"), 2000).unref();
