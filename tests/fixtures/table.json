@@ -1,0 +1,16 @@
+{
+  "$component": {"name": "buche:table", "sortable": true, "editable": true, "checkboxes": true, "rowDelete": true},
+  "columns": [
+    {"key": "name", "label": "Name", "editable": true},
+    {"key": "lang", "label": "Language", "editable": true},
+    {"key": "stars", "label": "Stars", "type": "number", "editable": true},
+    {"key": "color", "label": "Color", "type": "color", "editable": true}
+  ],
+  "rows": [
+    {"$id": "a", "name": "buche", "lang": "TypeScript", "stars": 12, "color": "oklch(0.7 0.15 30)"},
+    {"$id": "b", "name": "coquille", "lang": "Python", "stars": 7, "color": "oklch(0.7 0.15 140)"},
+    {"$id": "c", "name": "carreau", "lang": "TypeScript", "stars": 31, "color": "oklch(0.7 0.15 250)"},
+    {"$id": "d", "name": "ovld", "lang": "Python", "stars": 120, "color": "oklch(0.7 0.15 300)"},
+    {"$id": "e", "name": "buche", "lang": "TypeScript", "stars": 2, "color": null}
+  ]
+}

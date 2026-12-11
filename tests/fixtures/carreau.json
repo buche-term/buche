@@ -1,0 +1,79 @@
+{
+  "$component": "buche:carreau",
+  "height": 520,
+  "layout": {
+    "root": {
+      "type": "row",
+      "id": "r1",
+      "weight": 1,
+      "children": [
+        {
+          "type": "column",
+          "id": "c1",
+          "weight": 1.2,
+          "children": [
+            {
+              "type": "pane",
+              "id": "p-main",
+              "name": "main",
+              "weight": 1,
+              "active": 0,
+              "tabs": [{ "id": "readme", "title": "readme" }, { "id": "counter", "title": "counter" }, { "id": "big", "title": "big" }]
+            },
+            { "type": "pane", "id": "p-files", "weight": 1, "active": 0, "fold": true, "tabs": [{ "id": "files", "title": "files" }] }
+          ]
+        },
+        { "type": "pane", "id": "p-notes", "weight": 0.8, "active": 0, "tabs": [{ "id": "notes", "title": "notes" }] }
+      ]
+    },
+    "floating": []
+  },
+  "tabs": {
+    "files": {
+      "label": { "parts": [{ "text": "files", "style": "cyan" }, { "text": " · 3" }] },
+      "icon": { "type": "glyph", "text": "F", "color": "white", "background": "blue" },
+      "long": { "parts": [{ "text": "$ ", "style": "green" }, { "text": "ls -l" }] }
+    },
+    "notes": {
+      "label": { "parts": [{ "text": "notes", "style": "italic" }] },
+      "icon": { "type": "glyph", "text": "✎", "color": "orange" }
+    }
+  },
+  "cells": {
+    "readme": {
+      "$component": "carreau:text",
+      "$tab": { "label": { "parts": [{ "text": "README", "style": "bold" }] } },
+      "text": "A carreau workspace, drawn from the state.\n\nDrag tabs and panes around, resize, fold a tab bar (its ▾), float a pane (its ⋯ menu), then Save: the layout is in the state; the navigation state, closing tabs and lifted limits in the overlay.\n\nClosing a tab hides it at once (overlay) and tells its producer (a message): the producer removes the cell.\n\nNavigation mode: hold Alt after Alt+A (arrows to move, M to maximize, W to close, Z to undo).\n\nThe files and notes cells are other scopes: this workspace can't read them; their tab labels come from its own `tabs`.\n\nThe 'big' cell draws more than its size limit (20,000 nodes): cut. Its tab menu lifts the limit.\n\nThe 'later' cell has no tab in the layout: it gets one in the focused pane."
+    },
+    "counter": {
+      "$component": "carreau:counter",
+      "$tab": { "label": { "parts": [{ "text": "counter", "style": "orange bold" }] }, "accent": "#e0a040", "status": "running" },
+      "count": 0
+    },
+    "big": {
+      "$component": "carreau:big",
+      "$tab": { "label": "big", "status": "done" },
+      "n": 30000
+    },
+    "later": {
+      "$component": "carreau:text",
+      "$tab": { "label": { "parts": [{ "text": "later", "style": "dim" }] } },
+      "text": "I was in `cells` but not in the layout."
+    },
+    "files": {
+      "$scope": "files",
+      "$component": "files:list",
+      "rows": [
+        { "$id": "a", "name": "design.md", "size": 3912 },
+        { "$id": "b", "name": "package.json", "size": 512 },
+        { "$id": "c", "name": "runtime.js", "size": 604510 }
+      ]
+    },
+    "notes": {
+      "$scope": "notes",
+      "$component": "notes:pad",
+      "text": "This pad is drawn by scope /notes.",
+      "sketch": { "$scope": "sketch", "$component": "sketch:dots", "dots": [[20, 20], [60, 35], [100, 15], [173, 34]] }
+    }
+  }
+}

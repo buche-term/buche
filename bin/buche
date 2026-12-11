@@ -1,0 +1,100 @@
+#!/usr/bin/env node
+// buche: open a window running a shell that speaks buche's protocol on $BUCHE_FD.
+//
+//   buche [-c COMMAND] [-d DIR] [--devtools]     an Electron window
+//   buche --web [-c COMMAND] [-d DIR] [--port N] in the browser (a local web server)
+//   buche --session NAME ...                     the session NAME: joined if it runs (its shell,
+//                                                its cells and the window's arrangement come
+//                                                back), else started; closing the window leaves
+//                                                it running (Ctrl+D in its shell ends it)
+//   buche --sessions                             the sessions running
+//   buche --shutdown NAME [--shutdown NAME ...]  end sessions: their shells (and what they run),
+//                                                their servers; their windows close
+//
+// The shell: -c, else $BUCHE_SHELL, else `cq` (coquille, on PATH). The build (dist/) is made
+// first if the sources are newer.
+
+import { spawn, spawnSync } from "node:child_process";
+import { readdirSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+const { values } = parseArgs({
+    options: {
+        command: { type: "string", short: "c" },
+        dir: { type: "string", short: "d" },
+        web: { type: "boolean" },
+        port: { type: "string", short: "p" },
+        devtools: { type: "boolean" },
+        session: { type: "string", short: "s" },
+        sessions: { type: "boolean" },
+        shutdown: { type: "string", multiple: true },
+        help: { type: "boolean", short: "h" },
+    },
+});
+if (values.help) {
+    console.log("usage: buche [-s SESSION] [-c COMMAND] [-d DIR] [--devtools] | buche --web [-s SESSION] [-c COMMAND] [-d DIR] [--port N] | buche --sessions | buche --shutdown NAME...");
+    process.exit(0);
+}
+
+/** The newest modification time under `dir`. */
+function newest(dir) {
+    let t = 0;
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name);
+        t = Math.max(t, e.isDirectory() ? newest(p) : statSync(p).mtimeMs);
+    }
+    return t;
+}
+let built = 0;
+try {
+    built = statSync(join(root, "dist/index.html")).mtimeMs;
+} catch {}
+if (built < Math.max(...["src", "electron", "scripts"].map((d) => newest(join(root, d))))) {
+    const r = spawnSync(process.execPath, [join(root, "scripts/build.mjs")], { stdio: "inherit" });
+    if (r.status !== 0) process.exit(r.status ?? 1);
+}
+
+if (values.sessions) {
+    const { sessionNames, sessionAlive } = await import(join(root, "dist/session.mjs"));
+    for (const name of sessionNames()) console.log(`${name}${(await sessionAlive(name)) ? "" : " (gone)"}`);
+    process.exit(0);
+}
+
+if (values.shutdown) {
+    const { shutdownSession } = await import(join(root, "dist/session.mjs"));
+    let status = 0;
+    for (const name of values.shutdown) {
+        try {
+            if (await shutdownSession(name)) console.log(`${name}: ended`);
+            else {
+                console.error(`buche: no session ${name}`);
+                status = 1;
+            }
+        } catch (err) {
+            console.error(`buche: ${err.message}`);
+            status = 1;
+        }
+    }
+    process.exit(status);
+}
+
+const cwd = values.dir ? resolve(values.dir) : process.cwd();
+if (values.web) {
+    const args = [join(root, "src/server/web.ts"), "--open", "-d", cwd];
+    if (values.command) args.push("-c", values.command);
+    if (values.port) args.push("--port", values.port);
+    if (values.session) args.push("--session", values.session);
+    spawn(process.execPath, args, { stdio: "inherit" }).on("exit", (code) => process.exit(code ?? 0));
+} else {
+    const electron = createRequire(import.meta.url)(join(root, "node_modules/electron"));
+    const env = {
+        ...process.env,
+        BUCHE_ELECTRON: JSON.stringify({ cwd, devtools: !!values.devtools, ...(values.command ? { command: values.command } : {}), ...(values.session ? { session: values.session } : {}) }),
+    };
+    delete env.ELECTRON_RUN_AS_NODE;
+    spawn(electron, [join(root, "dist/electron/main.cjs")], { stdio: "inherit", env }).on("exit", (code) => process.exit(code ?? 0));
+}

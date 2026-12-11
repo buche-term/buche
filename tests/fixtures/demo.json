@@ -1,0 +1,99 @@
+{
+  "$component": "demo:page",
+  "title": "Buche demo",
+  "count": 0,
+  "todos": [
+    {
+      "$id": "t1",
+      "$component": "demo:todo",
+      "text": "Read design.md",
+      "done": true
+    },
+    {
+      "$id": "t2",
+      "$component": "demo:todo",
+      "text": "Scaffold buche",
+      "done": false
+    },
+    {
+      "$id": "t3",
+      "$component": "demo:todo",
+      "text": "Try a repaint",
+      "done": false
+    }
+  ],
+  "log": [
+    "line 1",
+    "line 2",
+    "line 3",
+    "line 4",
+    "line 5",
+    "line 6",
+    "line 7",
+    "line 8",
+    "line 9",
+    "line 10",
+    "line 11",
+    "line 12"
+  ],
+  "panels": [
+    {
+      "$id": "files",
+      "$scope": "files",
+      "$component": "files:list",
+      "rows": [
+        {
+          "$id": "a",
+          "name": "design.md",
+          "size": 3912
+        },
+        {
+          "$id": "b",
+          "name": "package.json",
+          "size": 512
+        },
+        {
+          "$id": "c",
+          "name": "runtime.js",
+          "size": 306982
+        }
+      ]
+    },
+    {
+      "$id": "notes",
+      "$scope": "notes",
+      "$component": "notes:pad",
+      "text": "This pad is drawn by scope /notes: it cannot see the todos.",
+      "sketch": {
+        "$scope": "sketch",
+        "$component": "sketch:dots",
+        "dots": [
+          [
+            20,
+            20
+          ],
+          [
+            60,
+            35
+          ],
+          [
+            100,
+            15
+          ],
+          [
+            173,
+            34
+          ],
+          [
+            210,
+            25
+          ],
+          [
+            131,
+            33
+          ]
+        ]
+      }
+    }
+  ]
+}
