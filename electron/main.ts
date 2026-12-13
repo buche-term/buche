@@ -7,6 +7,7 @@
 
 import { spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -113,9 +114,17 @@ const clients = new Map<number, LibClient>();
 // (Scopes' roots: `lib://<token>/<id>/<path>`, their libraries' files (src/server/libraries.ts).
 // A standard scheme (hierarchical: relative URLs work), fetchable and CORS-able (module scripts
 // from a sandboxed frame are cross-origin), secure like https.)
+// (The window's page: `buche://app/`, served below, rather than a file: on macOS, Electron waits
+// about a second before it starts loading a file:// page, even an empty one.)
 protocol.registerSchemesAsPrivileged([
     { scheme: "lib", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+    { scheme: "buche", privileges: { standard: true, secure: true, supportFetchAPI: true, codeCache: true } },
 ]);
+const PAGE_URL = "buche://app/index.html";
+const PAGE_FILES: Record<string, { name: string; type: string }> = {
+    [PAGE_URL]: { name: "index.html", type: "text/html; charset=utf-8" },
+    "buche://app/page.js": { name: "page.js", type: "text/javascript; charset=utf-8" },
+};
 
 /** A window's link: its own shell, or the session's (started if need be, by Electron as Node). */
 function linkFor(session: boolean): Promise<Link> {
@@ -135,6 +144,14 @@ function appIcon(): Electron.NativeImage {
     return (icon ??= nativeImage.createFromPath(join(__dirname, "buche.png")));
 }
 
+/** How long a new window may stay hidden, waiting for its page to draw the shell's state ("drawn",
+ *  from the preload): from when the page can be shown at all; from its creation, whatever (ms). */
+const SHOW_EMPTY_AFTER = 1000;
+const SHOW_AFTER = 3000;
+/** Each hidden window's way to be shown, by its page (webContents' id). */
+const shows = new Map<number, () => void>();
+ipcMain.on("drawn", (e) => shows.get(e.sender.id)?.());
+
 /** A window: the session's (the first one, with --session: it takes it), or a shell of its own
  *  (Cmd+N: a second window on the session would take it from the first). */
 async function open(session = true): Promise<void> {
@@ -144,9 +161,16 @@ async function open(session = true): Promise<void> {
         backgroundColor: "#15171b",
         title: "buche",
         icon: appIcon(),
+        // (Shown once its page has drawn: not an empty frame first. At the latest after SHOW_AFTER.)
+        show: false,
         webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: false, webviewTag: true },
     });
     guardWindow(win.webContents);
+    const show = () => !win.isDestroyed() && !win.isVisible() && win.show();
+    shows.set(win.webContents.id, show);
+    // (A shell slow to say anything: its page, empty, after a while.)
+    win.once("ready-to-show", () => setTimeout(show, SHOW_EMPTY_AFTER));
+    setTimeout(show, SHOW_AFTER);
     const id = win.webContents.id;
     let bridge: Link;
     try {
@@ -179,9 +203,10 @@ async function open(session = true): Promise<void> {
         bridge.close();
         bridges.delete(id);
         clients.delete(id);
+        shows.delete(id);
         for (const [name, w] of wires) if (w?.owner === id) releaseWire(name);
     });
-    win.loadFile(join(__dirname, "..", "index.html"));
+    void win.loadURL(PAGE_URL);
     if (options.devtools) win.webContents.openDevTools({ mode: "detach" });
 }
 
@@ -421,6 +446,13 @@ app.whenReady().then(async () => {
     const web = sessions.fromPartition(WEB_PARTITION);
     web.setPermissionRequestHandler((_c, _p, done) => done(false));
     web.setPermissionCheckHandler(() => false);
+    // (The page, and nothing else: dist/index.html and its script (in the archive, packaged).)
+    protocol.handle("buche", async (req) => {
+        const file = PAGE_FILES[req.url.split(/[?#]/)[0]!];
+        if (!file) return new Response("not found\n", { status: 404 });
+        const body = await readFile(join(__dirname, "..", file.name));
+        return new Response(new Uint8Array(body), { headers: { "content-type": file.type } });
+    });
     protocol.handle("lib", async (req) => {
         const url = new URL(req.url);
         const token = url.host.match(TOKEN_HOST)?.[1]?.toLowerCase();

@@ -85,7 +85,7 @@ test("electron: webpages from links, their titles, their links, buche's keys", {
     assert.equal((await state()).tabs["web/1"].label.parts[0].style, "sans");
     assert.deepEqual(await until(() => icon("web/1")), { type: "image", mimetype: "image/png", data: PNG, encoding: "base64" });
     // (The window itself went nowhere.)
-    assert.match(page.url(), /^file:.*index\.html$/);
+    assert.equal(page.url(), "buche://app/index.html");
 
     const hello = await guest("/hello");
     await hello.click("#o");

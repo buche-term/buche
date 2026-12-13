@@ -7,6 +7,8 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("bucheBridge", {
     send: (msg) => ipcRenderer.send("bridge", msg),
     onMessage: (fn) => ipcRenderer.on("bridge", (_e, msg) => fn(msg)),
+    // (The shell's first state is drawn: the window, hidden until then, is shown.)
+    drawn: () => ipcRenderer.send("drawn"),
     webview: {
         onOpen: (fn) => {
             const listener = (_e, m) => fn(m);

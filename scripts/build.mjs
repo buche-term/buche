@@ -58,10 +58,19 @@ async function worker() {
     return out.outputFiles[0].text;
 }
 
+/** `@endo/module-source`, left out of a bundle: dist/module-source.cjs, at `path` from it. */
+const moduleSourceAt = (path) => ({
+    name: "module-source",
+    setup(b) {
+        b.onResolve({ filter: /^@endo\/module-source$/ }, () => ({ path, external: true }));
+    },
+});
+
 /** The window's page (Electron loads it; the web server serves it: src/server/web.ts). */
+// (Its script apart, not inline: V8 keeps the code it compiles for a script with a URL (Electron's
+// buche:// has `codeCache`), so the next windows, and the next launches, skip compiling it.)
 function pageHtml() {
-    const js = readFileSync(join(root, "dist/page.js"), "utf8").replace(/<\/script/gi, "<\\/script");
-    return `<!doctype html><html><head><meta charset="utf-8"><title>buche</title></head><body><script>${js}</script></body></html>`;
+    return `<!doctype html><html><head><meta charset="utf-8"><title>buche</title></head><body><script src="page.js"></script></body></html>`;
 }
 
 async function buildAll() {
@@ -79,16 +88,25 @@ async function buildAll() {
             outfile: join(root, "dist/page.js"),
             define: { __BUCHE_WORKER__: JSON.stringify(workerSource) },
         }),
+        // (Endo's module compiler, with Babel: most of what the main process would load, and only
+        // needed to compile a library's modules (src/server/libraries.ts imports it then). Apart.)
+        esbuild.build({
+            stdin: { contents: 'module.exports = require("@endo/module-source");', resolveDir: root },
+            outfile: join(root, "dist/module-source.cjs"),
+            bundle: true,
+            format: "cjs",
+            platform: "node",
+            target: "node22",
+        }),
         // (A session's server: run detached, by Node or by Electron as Node.)
         esbuild.build({
             entryPoints: [join(root, "src/server/session.ts")],
             outfile: join(root, "dist/session.mjs"),
             bundle: true,
             format: "esm",
-            // (CommonJS inside (Babel, in Endo's module compiler) requires Node's own modules.)
-            banner: { js: 'import { createRequire as __bucheRequire } from "node:module"; const require = __bucheRequire(import.meta.url);' },
             platform: "node",
             target: "node22",
+            plugins: [moduleSourceAt("./module-source.cjs")],
         }),
         esbuild.build({
             entryPoints: [join(root, "electron/main.ts")],
@@ -98,6 +116,7 @@ async function buildAll() {
             platform: "node",
             target: "node22",
             external: ["electron"],
+            plugins: [moduleSourceAt("../module-source.cjs")],
         }),
     ]);
     writeFileSync(join(root, "dist/index.html"), pageHtml());

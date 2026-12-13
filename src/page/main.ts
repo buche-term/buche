@@ -37,6 +37,8 @@ html, body { height: 100%; margin: 0; background: var(--bu-bg); }
 interface Bridge {
     send(msg: ToBridge): void;
     onMessage(fn: (msg: FromBridge) => void): void;
+    /** (Electron's.) The page has drawn the shell's first state: the window can be shown. */
+    drawn?(): void;
 }
 
 function webSocketBridge(): Bridge {
@@ -157,4 +159,17 @@ window.addEventListener("buche-webpage", (e) => {
     if (key) session.webpageChanged(key, (e as CustomEvent).detail ?? {});
 });
 bridge.onMessage((m) => session.receive(m));
+// (Electron keeps the window hidden until the shell's first state is drawn (electron/main.ts):
+// no empty frame first. Drawn: it came, and no render was pending twice in a row (a render
+// that's done may start its children's).)
+if (w.bucheBridge?.drawn) {
+    const drawn = w.bucheBridge.drawn;
+    let idle = 0;
+    const check = () => {
+        idle = host.drawn() ? idle + 1 : 0;
+        if (idle >= 2) drawn();
+        else setTimeout(check, 8);
+    };
+    check();
+}
 window.addEventListener("beforeunload", () => session.close());

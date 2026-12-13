@@ -485,6 +485,10 @@ export function createHost(opts: HostOptions) {
         stats(): PoolStats & ReturnType<Dom["stats"]> {
             return { ...pool.snapshot(), ...dom.stats() };
         },
+        /** Whether a state is drawn, as far as it goes for now: one came, and no render is pending. */
+        drawn(): boolean {
+            return full !== null && pool.idle();
+        },
         /** (Tests.) As if frames had gone long. */
         throttle(ms?: number): void {
             dom.throttle(ms);

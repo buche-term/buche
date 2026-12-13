@@ -15,7 +15,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ModuleSource } from "@endo/module-source";
 import { BLOB_REF, LIB_ID } from "../core/frames.ts";
 import { isRecord as isObj, type Json, type JsonObject as Obj } from "../core/types.ts";
 import type { FromBridge, ToBridge } from "../page/session.ts";
@@ -197,6 +196,14 @@ interface Library {
 }
 
 /** A module, compiled: its precompiled source (plain data), and what its specifiers resolve to. */
+/** Endo's module compiler (Babel: megabytes), loaded the first time a module is compiled rather
+ *  than with buche's main process. (Built apart, as dist/module-source.cjs: scripts/build.mjs.) */
+type EndoModuleSource = typeof import("@endo/module-source");
+let moduleSource: Promise<EndoModuleSource> | undefined;
+// (That one is CommonJS, whose exports Node can't name: they're its `default`.)
+const loadModuleSource = () =>
+    (moduleSource ??= import("@endo/module-source").then((m) => (m.ModuleSource ? m : (m as { default: EndoModuleSource }).default)));
+
 export interface ModuleRecord {
     source: Json;
     imports: Record<string, string>;
@@ -440,6 +447,7 @@ export class Libraries {
             let source = this.compiled.get(file.hash) ?? this.store.readCompiled(file.hash);
             if (source === undefined) {
                 const text = (await this.content(file.hash)).toString("utf8");
+                const { ModuleSource } = await loadModuleSource();
                 try {
                     // (Its own fields are plain data: a precompiled source, for SES.)
                     source = JSON.parse(JSON.stringify({ ...new ModuleSource(text, url) })) as Json;

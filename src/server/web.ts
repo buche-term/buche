@@ -67,6 +67,9 @@ export function serve(opts: WebOptions): Promise<{ url: string; close(): void }>
             res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
             // (The window's page, as the build makes it for Electron too.)
             res.end(readFileSync(join(root, "dist/index.html")));
+        } else if (url.pathname === "/page.js") {
+            res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-store" });
+            res.end(readFileSync(join(root, "dist/page.js")));
         } else {
             res.writeHead(404).end();
         }

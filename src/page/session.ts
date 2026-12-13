@@ -109,7 +109,8 @@ function closingOf(node: Json | undefined): Json | undefined {
 
 /** A scope's root, from its token (see `libRoot`). */
 function rootFor(token: string): string {
-    if (typeof location === "undefined" || location.protocol === "file:") return `lib://${token}`;
+    // (Electron's window: buche://app (electron/main.ts), or a file; the web server's: http(s).)
+    if (typeof location === "undefined" || !/^https?:$/.test(location.protocol)) return `lib://${token}`;
     return `${location.protocol}//${token}.localhost${location.port ? `:${location.port}` : ""}`;
 }
 

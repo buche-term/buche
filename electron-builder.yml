@@ -23,9 +23,10 @@ files:
   - "**/*"
   - "!node_modules{,/**/*}"
 # The session daemon (dist/session.mjs) runs in its own process, Electron as Node, which loads it
-# from the disk.
+# (and the module compiler it imports, module-source.cjs) from the disk.
 asarUnpack:
   - session.mjs
+  - module-source.cjs
 
 mac:
   target: [dmg, zip]

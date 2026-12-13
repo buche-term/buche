@@ -285,6 +285,11 @@ export class Pool {
         this.stoppedInsts.clear();
     }
 
+    /** Whether no job is waiting for its worker (nor an instance for its move). */
+    idle(): boolean {
+        return this.moving.size === 0 && this.workers.every((w) => w.queue.length === 0);
+    }
+
     snapshot(): PoolStats {
         return {
             workers: this.workers.map((w) => ({ n: w.n, dedicated: w.dedicated, insts: [...w.insts], pending: w.queue.length })),
