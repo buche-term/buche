@@ -9,11 +9,16 @@
 //            term: <a scope: the command's terminal, `buche:pty`>,
 //            ui: <a scope: what the command draws, from its own channel>}
 //           | {$id, error: {error_type, message}}
+//          (and `bindings`: the prompt's inherited ones, `inherit: true`, for the keys pressed
+//          anywhere in the cell, its terminal or what it draws)
 //
 // What they say to the shell:
 //
 //   {prompt: "parse", text, request_id}             (highlight this; answered in `highlight`)
 //   {prompt: "command", action, text, selection}    (a binding fired: submit, complete...)
+//   {prompt: "command", action, text: "", selection, anchor: $id}
+//                                                   (an inherited binding fired in a command's
+//                                                   cell: what it runs goes relative to that cell)
 //   {size: {cols, rows}}                            (what fits: new commands start at that size)
 //   {prompt: "clear"}                               (Ctrl+L: the stream's spent cells go)
 //   {kill: id}                                      (stop a command)
@@ -105,11 +110,30 @@ ${STYLED_CSS}
         // (A ui: the terminal beside it is quiet (what's printed goes to a tab of its own: the
         // shell's view.rs), and the ui takes the space.)
         const quiet = !!node?.ui;
+        // (The prompt's inherited bindings: with the focus anywhere in the cell, they run as in
+        // the prompt, but relative to this cell (`anchor`), with no text of the prompt's.)
+        const byChord = new Map<string, any>();
+        if (node?.bindings && typeof node.bindings === "object" && !ctx.ended) {
+            for (const [chord, action] of Object.entries(node.bindings)) {
+                const c = canonical(chord);
+                if (c && action && typeof action === "object" && (action as any).inherit) byChord.set(c, action);
+            }
+        }
+        const keyProps = byChord.size
+            ? {
+                  keys: { chords: [...byChord.keys()].sort(), within: true },
+                  onKey: ctx.on((e: any) => {
+                      const action = byChord.get(chordOf(e));
+                      if (!action || e.repeat) return;
+                      ctx.send({ prompt: "command", action: { ...action }, text: "", selection: { start: 0, end: 0 }, anchor: String(node.$id ?? "") });
+                  }),
+              }
+            : {};
         return h(
             "div",
             // (Hollow: a terminal that shows nothing (a `cd`), and nothing else, makes the entry
             // empty: its cell shows only its header.)
-            { class: `entry ${status}${node?.fill ? " cell" : ""}`, "data-hollow": "" },
+            { class: `entry ${status}${node?.fill ? " cell" : ""}`, "data-hollow": "", ...keyProps },
             node?.ui ? h("div", { class: `ui${quiet ? " grow" : ""}` }, ctx.render("ui")) : null,
             node?.term ? h("div", { class: `out${quiet ? " quiet" : ""}`, "data-hollow": "" }, ctx.render("term")) : null,
         );

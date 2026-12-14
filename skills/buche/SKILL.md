@@ -159,7 +159,8 @@ What `ctx` offers:
 - **Props the page acts on** (components have no DOM): `focus: token` (when the token changes,
   the element takes the focus), `reveal: token` (scrolled into view), `stick: "bottom"` (a
   scroller stays at its end as content grows), `onResize` (`{width, height}`), `keys: {chords}`
-  with `onKey` (those chords whatever has the focus), `onAction` (`{action, args}`: a key the
+  with `onKey` (those chords whatever has the focus; with `within: true`, only while the focus
+  is inside the element, through the boundaries in it, the innermost such element first), `onAction` (`{action, args}`: a key the
   user bound to your component, `when: component == NAME` in their configuration, pressed with
   the focus in it; without an `onAction`, it comes to your program as a message,
   `{"action": ..., "args": ...}`), `data-keep="tag"` (keep a scroll

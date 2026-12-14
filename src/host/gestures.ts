@@ -20,6 +20,9 @@
 // - **Keys.** `keys: {chords: ["Alt+KeyA"], all?}` and `onKey`: those chords
 //   (or, with `all`, every key, down and up) go to the element whatever has
 //   the focus, cancelled as they happen (a mode held while a modifier is).
+//   With `within: true`, only with the focus in the element (through the
+//   boundaries inside it: a terminal drawn in it, say), the innermost such
+//   element first.
 // - **Actions.** Key bindings for a component (`when: component == NAME` in
 //   the user's configuration): with the focus in a boundary that component
 //   draws, the chord is its: an `onAction` on the way from the focus to the
@@ -79,6 +82,9 @@ export interface KeysSpec {
      *  every key is captured (here, at once: no key is lost to the round trip), until the
      *  modifiers are released. */
     hold?: string[];
+    /** Only with the focus in the element (through the boundaries inside it): the innermost
+     *  element with the chord gets it (`chords` only: no `all`, no `hold`). */
+    within?: boolean;
 }
 
 type El = Element & {
@@ -488,6 +494,7 @@ export class Gestures {
             if (!el.isConnected) continue;
             const spec = el.__keys!;
             for (const c of spec.chords ?? []) chords.add(c);
+            if (spec.within) continue;
             for (const c of spec.hold ?? []) hold.add(c);
             all ||= !!spec.all || !!el.__held;
         }
@@ -507,19 +514,28 @@ export class Gestures {
         this.keysChanged();
     }
 
-    /** A component's binding for a key event: from the focus (where the key happened) out, the
-     *  first boundary drawn by a component with a binding for the chord gets its action, at the
+    /** A key event's binding where it happened: from the focus out, the first element with keys
+     *  `within` it for the chord gets it (`onKey`); else, the first boundary drawn by a component with a binding for the chord gets its action, at the
      *  innermost `onAction` on the way there, or as a message to its program. Whether one did. */
     private act(e: KeyboardEvent, chord: string): boolean {
+        if (e.type !== "keydown") return false;
         const bindings = this.actions.get(chord);
-        if (!bindings || e.type !== "keydown") return false;
         let handler: El | null = null;
         for (const n of e.composedPath()) {
             if (n instanceof Element) {
-                if (!handler && (n as El).__on?.action) handler = n as El;
+                // (An element's keys for what happens in it (`within`): the innermost one's.)
+                const el = n as El;
+                if (el.__keys?.within && el.__gestureRec && el.__keys.chords?.includes(chord)) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const { type, key, code, altKey, ctrlKey, metaKey, shiftKey, repeat } = e;
+                    this.emit(el, el.__gestureRec, "key", { type, key, code, altKey, ctrlKey, metaKey, shiftKey, repeat, time: Math.round(e.timeStamp / 16) * 16 });
+                    return true;
+                }
+                if (bindings && !handler && el.__on?.action) handler = el;
                 continue;
             }
-            if (!(n instanceof ShadowRoot) || n.host.tagName !== "BUCHE-B") continue;
+            if (!bindings || !(n instanceof ShadowRoot) || n.host.tagName !== "BUCHE-B") continue;
             const rec = this.gh.boundaryOf(n.host);
             const b = rec && bindings.find((x) => x.component === rec.comp);
             if (rec && b) {
@@ -577,6 +593,8 @@ export class Gestures {
                 continue;
             }
             const spec = el.__keys!;
+            // (Keys for what happens in it: `act`'s.)
+            if (spec.within) continue;
             const rec = el.__gestureRec;
             const starts = e.type === "keydown" && !e.repeat && spec.hold?.includes(chord);
             if (starts) {
