@@ -1,6 +1,6 @@
 {
   "name": "buche",
-  "version": "0.1.0",
+  "version": "0.0.3",
   "description": "A terminal whose interface is a scoped JSON state drawn by confined components: shells and programs send states and patches on $BUCHE_FD",
   "type": "module",
   "private": true,
