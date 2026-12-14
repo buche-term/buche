@@ -11,7 +11,7 @@
 //                         cells go by default where its cell `anchor` is
 //                     {"type": "patch", "patch": [...], "scope"?}  a JSON Patch on it
 //                     {"type": "components", "components": {name: code}, "scope"?: [...]}
-//   buche → process   {"type": "welcome", "pid", "nonce", "address"}
+//   buche → process   {"type": "welcome", "nonce", "address"}
 //                     {"type": "message", "data": …, "scope"?: [...]}
 //                         what one of its components said; `scope`: from which of its nested
 //                         scopes (absent: its own)
@@ -97,7 +97,7 @@ const WEB = "web";
 export function welcome(ack: Json): Json {
     const a = isObj(ack) ? ack : {};
     const pid = typeof a.pid === "number" ? a.pid : null;
-    return { type: "welcome", pid, nonce: a.nonce ?? pid, address: [SCOPE] };
+    return { type: "welcome", nonce: a.nonce ?? pid, address: [SCOPE] };
 }
 
 /** A cell's closing state, for the workspace: whether it's closing (`$closing`), and how many

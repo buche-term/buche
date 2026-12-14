@@ -289,6 +289,7 @@ export class CarreauView implements DndHost {
             // (Finished cells, for "clear": by their producers' statuses.)
             this.ws.statusOf = (t: Tab) => this.infoOf(t).status;
             this.ws.onChange(() => {
+                this.selectHeldPrompt();
                 this.followShown();
                 this.bump();
             });
@@ -357,16 +358,15 @@ export class CarreauView implements DndHost {
             const place = places[id] ?? (isObj(cells[id]) && !this.ctx.isHandle(cells[id]) ? cells[id].$place : undefined);
             return !(isObj(place) && this.placeHint(id, place));
         });
-        // (A tab whose close was pending goes with its close (the focus moves as closes move it).)
+        // (A tab whose close was pending goes with its close (the focus moves as closes move it).
+        // The others, gone on their own (a prompt that ended), go as if closed: the focus, if it
+        // was there, moves as a close moves it (to the tab on its right, in its pane...).)
         const removed = gone.filter((id) => have.has(id) && !this.ws.isClosing(id));
-        if (added.length || removed.length) {
+        if (removed.length) this.ws.hostRemoveTabs(removed);
+        if (added.length) {
             const sel = this.ws.node(this.ws.selection.id);
             const target = sel?.type === "pane" ? sel.id : panes(this.ws.root)[0]?.id;
             this.ws.hostChange((forest) => {
-                for (const id of removed) {
-                    const f = findTab(forest, id);
-                    f?.pane.tabs.splice(f.index, 1);
-                }
                 for (const { node: n } of walk(forest)) {
                     if (n.type === "pane" && n.id === target && added.length) {
                         n.tabs.push(...added.map((id) => ({ id, title: id })));
@@ -944,6 +944,24 @@ export class CarreauView implements DndHost {
         }
     }
 
+    /**
+     * Out of navigation, the pane whose shown tab is a prompt's isn't the selection: its prompt
+     * is. The prompt has the keyboard then (`promptSelected`), so what acts on the selection must
+     * act on it: Mod+W closes the cell above it, not the prompt's own tab. (A click on the
+     * prompt's tab, a close handing the focus to its pane, select the pane; with the keyboard
+     * already in the prompt, no focus event comes to put the selection back.) In navigation, the
+     * pane is selectable: `w` there closes the prompt's tab, as asked.
+     */
+    private selectHeldPrompt(): void {
+        if (this.navMode !== "off") return;
+        const sel = this.ws.selection;
+        const n = sel.range ? null : this.ws.node(sel.id);
+        if (n?.type !== "pane") return;
+        const col = activeGroup(n)?.children[0];
+        const prompt = col?.type === "prompt-column" ? (col as SplitNode).children.at(-1) : undefined;
+        if (prompt?.type === "prompt") this.ws.select({ id: prompt.id });
+    }
+
     setNavMode(mode: "off" | "held"): void {
         if (mode === this.navMode) return;
         this.navMode = mode;
@@ -951,6 +969,7 @@ export class CarreauView implements DndHost {
             this.ws.clearMultiSelection();
             this.ws.clearMarks();
             this.commitFocus();
+            this.selectHeldPrompt();
         }
         this.bump();
     }

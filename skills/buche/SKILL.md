@@ -64,7 +64,7 @@ killed (with a message saying why). Never writing on fd 3 is fine: you're a plai
 - `reads: true`, `updates: "patch" | "full"`, `passthrough: true`: for a stage reading the
   state of the stage before it in a pipeline (section 8).
 
-The shell answers with a **welcome**, `{"type": "welcome", "pid", "nonce", "address", ...}`.
+The shell answers with a **welcome**, `{"type": "welcome", "nonce", "address", ...}`.
 Discard anything you read before it. You don't have to wait for it before sending: send your
 components and state right after the ack.
 

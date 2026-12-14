@@ -1318,10 +1318,26 @@ export class Workspace {
   }
 
   /**
+   * Tabs whose contents went on their own (the host's word: a process ended, its cell gone):
+   * removed as a host change (see `hostChange`), never undone. The focus, if it was in one,
+   * moves as it does when a tab is closed (`focusAfterClose`: the tab to its right in its pane,
+   * if any...). Returns whether any was removed.
+   */
+  hostRemoveTabs(tabIds: string[]): boolean {
+    let changed = false;
+    for (const id of tabIds) {
+      if (!this.findTab(id)) continue;
+      changed = this.remove({ kind: "tab", id, tabIds: [id], linked: this.linkedWith(id) }, true) || changed;
+    }
+    return changed;
+  }
+
+  /**
    * Remove a closed tab or pane. Emptied panes disappear, emptied windows close. If the focus
    * was in it, it moves where the parents decide (see `focusAfterClose`); otherwise it stays.
+   * `host`: a host change (see `hostRemoveTabs`), else as closes go (`closeChange`).
    */
-  private remove(op: CloseOp): boolean {
+  private remove(op: CloseOp, host = false): boolean {
     const next = this.hasFocusIn(op.id) ? this.focusAfterClose(op) : null;
     let picked: string | undefined;
     const del = (forest: SplitNode) => {
@@ -1330,7 +1346,7 @@ export class Workspace {
       if (!ft) return false;
       removeTabs(ft.pane, ft.index);
     };
-    return this.closeChange(
+    return (host ? this.hostChange.bind(this) : this.closeChange.bind(this))(
       (forest) => {
         if (del(forest) === false) return false;
         for (const a of next?.activate ?? []) {

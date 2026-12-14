@@ -444,6 +444,19 @@ for (const [a, b] of [["top", "bottom"], ["left", "right"], ["right", "left"], [
   await ws.closeTab(tabId(ws, "b"));
   check(`closing a tab that hasn't the focus leaves it (X): ${focused(ws)}`, focused(ws) === "X");
 
+  // gone on their own (the host's word: a prompt that ended), as closed: same rules, not undone
+  ws = wsOf(row([pane(["p", "q", "r"]), pane(["L"])]));
+  activate(ws, "L"); activate(ws, "q");
+  ws.hostRemoveTabs([tabId(ws, "q")]);
+  check(`host-removed: the focus to the tab on its right (r), not the pane it was in before (L): ${focused(ws)}`, focused(ws) === "r");
+  ws.hostRemoveTabs([tabId(ws, "r")]);
+  check(`…the last one: the rightmost left (p): ${focused(ws)}`, focused(ws) === "p");
+  ws.undo();
+  check(`…not undone: ${byTitle(ws, "p").tabs.map((x) => x.title).join()}`, byTitle(ws, "p").tabs.map((x) => x.title).join() === "p");
+  activate(ws, "L");
+  ws.hostRemoveTabs([tabId(ws, "p")]);
+  check(`host-removed without the focus: it stays (L), the pane goes: ${focused(ws)}`, focused(ws) === "L" && panes(ws.root).length === 1);
+
   // a plain split: the child after it (not the previously focused one), else the last
   ws = wsOf(row([pane(["A"]), pane(["B"]), pane(["C"]), pane(["D"])]));
   activate(ws, "B"); activate(ws, "A"); activate(ws, "C");
