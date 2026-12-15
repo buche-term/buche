@@ -88,6 +88,12 @@ test("electron: webpages from links, their titles, their links, buche's keys", {
     assert.equal(page.url(), "buche://app/index.html");
 
     const hello = await guest("/hello");
+    // (A click in the page, the focus elsewhere in buche: the window hears it, as a `focusin` from
+    // the webview (what's around it, carreau's pane and tab, follows).)
+    await page.evaluate(`(() => { const w = (${DEEP})("webview"); window.__wvFocus = 0; w.addEventListener("focusin", () => window.__wvFocus++);
+        let a = document.activeElement; while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement; a?.blur(); window.focus(); })()`);
+    await hello.click("p");
+    await until(() => page.evaluate("window.__wvFocus > 0"));
     await hello.click("#o");
     await until(async () => (await label("web/1")) === "Other page");
     // (An inline favicon.)

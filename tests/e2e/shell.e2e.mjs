@@ -6,8 +6,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { test } from "node:test";
+import { createServer } from "node:http";
+import { dirname, join } from "node:path";
+import { after, test } from "node:test";
 import { useBrowser } from "./lib.mjs";
 import { cq, skip, tempHome, useServer, waitFor } from "./shell-lib.mjs";
 
@@ -91,6 +92,18 @@ while True:
 `,
 );
 
+// (A webpage, at the URL given.)
+writeFileSync(
+    join(work, "webpage.py"),
+    `import json, os, sys
+fd = int(os.environ["BUCHE_FD"])
+def send(m): os.write(fd, (json.dumps(m) + "\\n").encode())
+send({"protocol": 1})
+send({"type": "state", "state": {"$component": "buche:webpage", "url": sys.argv[1]}})
+while os.read(fd, 65536): pass
+`,
+);
+
 // (A frame component: its button commits to its node and tells the process, which answers.)
 writeFileSync(
     join(work, "frame.py"),
@@ -169,6 +182,30 @@ send({"protocol": 1})
 send({"type": "components", "components": {"stolen": {"module": "/chartlib-0123456789abcdef/chart.js", "export": "chart"}}})
 send({"type": "state", "state": {"$component": "stolen", "n": 1}})
 while os.read(fd, 65536): pass
+`,
+);
+// (A library by hash whose content its declarer doesn't have: it knows chart.js's hash, and
+// answers with something else.)
+writeFileSync(
+    join(work, "liar.py"),
+    `import hashlib, json, os
+fd = int(os.environ["BUCHE_FD"])
+def send(m): os.write(fd, (json.dumps(m) + "\\n").encode())
+known = hashlib.sha256(open(os.path.join(os.getcwd(), "chartlib", "chart.js"), "rb").read()).hexdigest()
+send({"protocol": 1})
+send({"type": "library", "id": "liar-0123456789abcdef", "files": {"chart.js": {"hash": known, "mimetype": "text/javascript"}}})
+send({"type": "components", "components": {"lied": {"module": "/liar-0123456789abcdef/chart.js", "export": "chart"}}})
+send({"type": "state", "state": {"$component": "lied", "n": 1}})
+buf = b""
+while True:
+    chunk = os.read(fd, 65536)
+    if not chunk: break
+    buf += chunk
+    while b"\\n" in buf:
+        line, buf = buf.split(b"\\n", 1)
+        m = json.loads(line)
+        if m.get("type") == "want" and "hash" in m:
+            send({"type": "blob", "hash": m["hash"], "content": "export const chart = () => null;", "encoding": "utf-8"})
 `,
 );
 
@@ -607,6 +644,38 @@ test("shell: a library's files, their proofs checked by the shell: a component i
     await page.close();
 });
 
+test("shell: a library through a relay that gives no salt (+ssh: stdembed, then cq): its files by hash, fetched from the shell beyond and checked", { skip }, async () => {
+    const { page, errors, prompt, run, click } = await open();
+    // (What +ssh runs, without ssh: the cq beyond has no salt from ours, so it declares its
+    // files by hash, and serves them.)
+    const stdembed = join(dirname(cq), "stdembed");
+    await run(`env -u BUCHE_LIB_SALT ${stdembed} -u ${stdembed} -w ${cq}`);
+    await waitFor(page, async () => (await prompt("cq/1:ui"))?.context, 15000);
+    await page.waitForTimeout(300);
+    await page.keyboard.type("python3 lib.py");
+    await page.keyboard.press("Enter");
+    await waitFor(page, () => page.evaluate(`(${DEEP})("button.chart")?.textContent === "twice 42"`), 15000);
+    assert.equal(await page.evaluate(`getComputedStyle((${DEEP})("button.chart")).color`), "rgb(1, 2, 3)");
+    await click("button.chart");
+    await waitFor(page, () => page.evaluate(`(${DEEP})("button.chart")?.textContent === "twice 84"`));
+    assert.deepEqual(errors, []);
+    await page.close();
+});
+
+test("shell: a library by hash whose declarer sends other content: refused (a hash proves nothing)", { skip }, async () => {
+    const { page, errors, view, run } = await open();
+    await run("python3 liar.py");
+    // (The shell's error, in a cell of its own.)
+    await waitFor(page, async () =>
+        Object.values((await view())?.cells ?? {}).some((c) => c?.error?.error_type === "library" && /^library liar-0123456789abcdef: chart\.js: its content isn't its hash$/.test(c.error.message)),
+    );
+    // (Its component, from that library, can't load: the library wasn't declared.)
+    await waitFor(page, () => page.evaluate(`[...(${DEEP})(".buche-error", true)].some((e) => /not in a library of this scope/.test(e.textContent))`), 15000);
+    assert.equal(await page.evaluate(`!!(${DEEP})("button.chart")`), false);
+    assert.deepEqual(errors.filter((e) => !/component lied: .*not in a library of this scope/.test(e)), []);
+    await page.close();
+});
+
 test("shell: libraries at their scope's root: a frame from one (modules, an import map, a style sheet), assets in a component; another scope's out of reach", { skip }, async () => {
     const { page, errors, entries, run } = await open();
     await run("python3 otherlib.py");
@@ -964,6 +1033,31 @@ test("shell: Alt+Q arrows from the prompt: the focus stays where they went (a fr
     await page.close();
 });
 
+test("shell: a click in a webpage: its pane, its tab, are the selection", { skip }, async () => {
+    const { page, errors, run } = await open();
+    const site = createServer((req, res) => res.end("<!doctype html><title>Site</title><input id=i>"));
+    await new Promise((ok) => site.listen(0, "127.0.0.1", ok));
+    after(() => site.close());
+    // (Whether the selected pane is the one the webpage's iframe is in, through the shadow roots.)
+    const pageSelected = () => page.evaluate(() => {
+        const has = (r, sel) => !!r.querySelector(sel) || [...r.querySelectorAll("*")].some((el) => el.shadowRoot && has(el.shadowRoot, sel));
+        const panes = [];
+        const walk = (r) => { for (const el of r.querySelectorAll("*")) { if (el.classList?.contains("carreau-pane")) panes.push(el); if (el.shadowRoot) walk(el.shadowRoot); } };
+        walk(document);
+        return panes.some((p) => p.classList.contains("selected") && has(p, "iframe"));
+    });
+    await run(`@right python3 webpage.py http://127.0.0.1:${site.address().port}/`);
+    await waitFor(page, () => page.evaluate(`!!(${DEEP})("iframe")`));
+    await page.keyboard.press("ControlOrMeta+KeyP");
+    await promptFocused(page);
+    assert.equal(await pageSelected(), false);
+    const frame = await (await page.evaluateHandle(`(${DEEP})("iframe")`)).asElement().contentFrame();
+    await frame.click("#i");
+    await waitFor(page, pageSelected);
+    assert.deepEqual(errors, []);
+    await page.close();
+});
+
 test("shell: a click on a cell's tab puts the focus in the cell: a terminal, a frame", { skip }, async () => {
     const { page, errors, run } = await open();
     const deepActive = () => page.evaluate(() => {
@@ -1219,6 +1313,78 @@ test("shell: blobs in cq in cq: the inner shell makes them the outer one's to se
     assert.deepEqual(got.file, [206, 1000, 1000 % 251, 1999 % 251]);
     assert.deepEqual(got.stream, [200, "456789"]);
     assert.equal(got.gone, 404);
+    assert.deepEqual(errors, []);
+    await page.close();
+});
+
+test("shell: blobs through a relay that gives no salt (+ssh: stdembed, then cq): the shell beyond serves them, through ours, each of its kind", { skip }, async () => {
+    const { page, errors, prompt, run } = await open();
+    const stdembed = join(dirname(cq), "stdembed");
+    await run(`env -u BUCHE_LIB_SALT ${stdembed} -u ${stdembed} -w ${cq}`);
+    await waitFor(page, async () => (await prompt("cq/1:ui"))?.context, 15000);
+    await page.waitForTimeout(300);
+    await page.keyboard.type("python3 blobs.py");
+    await page.keyboard.press("Enter");
+    await waitFor(page, () => page.evaluate(`(${DEEP})("img.pic")?.naturalWidth === 12`), 15000);
+    const got = await page.evaluate(`(async () => {
+        const div = (${DEEP})(".blobs");
+        const pic = new URL((${DEEP})("img.pic").src);
+        const root = pic.origin;
+        const file = await fetch(root + "/blob/" + div.dataset.file, { headers: { range: "bytes=1000-1999" } });
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        // (A file is read to the end of a range a <video> asks for, in pieces: past one answer.)
+        const far = await fetch(root + "/blob/" + div.dataset.file, { headers: { range: "bytes=100-" } });
+        const farBytes = new Uint8Array(await far.arrayBuffer());
+        const stream = await fetch(root + "/blob/" + div.dataset.stream + "?range=4-9");
+        const gone = await fetch(root + "/blob/" + div.dataset.stream + "?range=0-3");
+        // (A reference no state had: refused by ours, at once, not asked of the process.)
+        const t = performance.now();
+        const unknown = await fetch(root + "/blob/sha256:" + "0".repeat(64));
+        const unknownFast = performance.now() - t < 3000;
+        return {
+            unknown: [unknown.status, unknownFast],
+            kinds: [div.dataset.file, pic.pathname.slice("/blob/".length), div.dataset.stream].map((r) => r.replace(/[0-9a-f]{32,}$/, "")),
+            size: div.dataset.size,
+            file: [file.status, bytes.length, bytes[0], bytes[999], file.headers.get("cache-control")],
+            far: [far.status, farBytes.length, farBytes[0], farBytes[farBytes.length - 1]],
+            stream: [stream.status, await stream.text(), stream.headers.get("cache-control")],
+            gone: gone.status,
+        };
+    })()`);
+    assert.deepEqual(got.kinds, ["file-", "sha256:", "stream-"]);
+    assert.equal(got.size, "300000");
+    assert.deepEqual(got.file, [206, 1000, 1000 % 251, 1999 % 251, "private, max-age=31536000, immutable"]);
+    assert.deepEqual(got.far, [206, 300000 - 100, 100 % 251, 299999 % 251]);
+    assert.deepEqual(got.stream, [200, "456789", "no-store"]);
+    assert.equal(got.gone, 404);
+    assert.deepEqual(got.unknown, [404, true]);
+    assert.deepEqual(errors, []);
+    await page.close();
+});
+
+test("shell: blobs through a relay run in cq in cq: each shell on the way passes the want on to the next", { skip }, async () => {
+    const { page, errors, prompt, run } = await open();
+    const stdembed = join(dirname(cq), "stdembed");
+    await run(cq);
+    await waitFor(page, async () => (await prompt("cq/1:ui"))?.context, 15000);
+    await page.waitForTimeout(300);
+    await page.keyboard.type(`env -u BUCHE_LIB_SALT ${stdembed} -u ${stdembed} -w ${cq}`);
+    await page.keyboard.press("Enter");
+    await waitFor(page, async () => (await prompt("cq/1:ui/1:ui"))?.context, 15000);
+    await page.waitForTimeout(300);
+    await page.keyboard.type("python3 blobs.py");
+    await page.keyboard.press("Enter");
+    await waitFor(page, () => page.evaluate(`(${DEEP})("img.pic")?.naturalWidth === 12`), 15000);
+    const got = await page.evaluate(`(async () => {
+        const div = (${DEEP})(".blobs");
+        const root = new URL((${DEEP})("img.pic").src).origin;
+        const file = await fetch(root + "/blob/" + div.dataset.file, { headers: { range: "bytes=1000-1999" } });
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const stream = await fetch(root + "/blob/" + div.dataset.stream + "?range=4-9");
+        return { file: [file.status, bytes.length, bytes[0], bytes[999]], stream: [stream.status, await stream.text()] };
+    })()`);
+    assert.deepEqual(got.file, [206, 1000, 1000 % 251, 1999 % 251]);
+    assert.deepEqual(got.stream, [200, "456789"]);
     assert.deepEqual(errors, []);
     await page.close();
 });

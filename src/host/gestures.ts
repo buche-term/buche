@@ -150,6 +150,28 @@ function quietFocus(el: HTMLElement): void {
     }
 }
 
+let watchingFrames = false;
+
+/**
+ * The focus going into a frame (an iframe, a webview: a click in it, its own document's): the
+ * page hears no `focusin` for that, only its window's `blur`, so one from the frame's element, as
+ * if, for what's around it (carreau: its pane, its tab) to follow. Whatever the frame is (a frame
+ * component, a webpage, an html cell's), and whatever is in it.
+ */
+function watchFrameFocus(): void {
+    if (watchingFrames) return;
+    watchingFrames = true;
+    window.addEventListener("blur", () => {
+        // (The page's focus is moved by then; `activeElement` may only follow after: a tick.)
+        setTimeout(() => {
+            let a: Element | null = document.activeElement;
+            while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;
+            if (!a || (a.tagName !== "IFRAME" && a.tagName !== "WEBVIEW")) return;
+            a.dispatchEvent(new FocusEvent("focusin", { bubbles: true, composed: true }));
+        });
+    });
+}
+
 /** The boundary's measured elements, relative to its host. */
 export function snapshot(rec: GRec): Record<string, MRect> {
     const root = rec.root.getRootNode() as ShadowRoot | Document;
@@ -273,6 +295,7 @@ export class Gestures {
         });
         window.addEventListener("keydown", this.onKey, { capture: true });
         window.addEventListener("keyup", this.onKey, { capture: true });
+        watchFrameFocus();
     }
 
     /** The special props of an element: set (or changed). */
