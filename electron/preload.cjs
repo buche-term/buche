@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld("bucheBridge", {
     onMessage: (fn) => ipcRenderer.on("bridge", (_e, msg) => fn(msg)),
     // (The shell's first state is drawn: the window, hidden until then, is shown.)
     drawn: () => ipcRenderer.send("drawn"),
+    // (Cmd+Q held (electron/main.ts, "Hold to quit"): `{state: "start" | "cancel", duration}`.)
+    onQuitHint: (fn) => ipcRenderer.on("quit-hint", (_e, m) => fn(m)),
     webview: {
         onOpen: (fn) => {
             const listener = (_e, m) => fn(m);

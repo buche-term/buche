@@ -11,7 +11,7 @@ import { readFile } from "node:fs/promises";
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, session as sessions, webContents, type WebContents } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, protocol, session as sessions, systemPreferences, webContents, type WebContents } from "electron";
 import type { Link } from "../src/server/bridge.ts";
 import { shellCommand, windowConfig } from "../src/server/config.ts";
 import { LibClient, requestRange, serveRoot, TOKEN_HOST } from "../src/server/libraries.ts";
@@ -166,6 +166,8 @@ async function open(session = true): Promise<void> {
         webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: false, webviewTag: true },
     });
     guardWindow(win.webContents);
+    guardQuit(win.webContents, win.webContents);
+    win.on("blur", () => quitHold?.cancel());
     const show = () => !win.isDestroyed() && !win.isVisible() && win.show();
     shows.set(win.webContents.id, show);
     // (A shell slow to say anything: its page, empty, after a while.)
@@ -435,7 +437,12 @@ ipcMain.handle("webview-favicon", async (e, url: unknown, partition: unknown) =>
 });
 
 app.on("web-contents-created", (_e, contents) => {
-    if (contents.getType() === "webview") guardWebview(contents);
+    if (contents.getType() === "webview") {
+        guardWebview(contents);
+        // (Cmd+Q held in a webpage too: the hint is its window's.)
+        const host = contents.hostWebContents;
+        if (host) guardQuit(contents, host);
+    }
 });
 
 app.whenReady().then(async () => {
@@ -508,6 +515,77 @@ app.whenReady().then(async () => {
     void open();
     app.on("activate", () => BrowserWindow.getAllWindows().length === 0 && void open());
 });
+
+// ── Hold to quit ──
+//
+// Quitting takes holding Cmd+Q (Ctrl+Q off macOS) for QUIT_HOLD ms, as in old buche, so that a
+// stray press doesn't end everything. The press is taken from the menu (and the page); the page
+// shows a hint while it's held ("quit-hint": src/page/main.ts). Quit from the menu with the mouse
+// is unaffected.
+//
+// The hold is followed through key repeats, since macOS sends no keyup for a key released while
+// Cmd is still down: it ends on a keyup of Q or of the modifier, on the window's blur, or when the
+// next repeat is overdue.
+
+/** How long Cmd+Q must be held to quit (ms). */
+const QUIT_HOLD = 1000;
+
+/** The OS key repeat timings (ms): the delay before the first repeat, and between repeats (macOS
+ *  keeps them in units of 15 ms; elsewhere, or unset, typical values). */
+function keyRepeat(): { delay: number; interval: number } {
+    if (process.platform === "darwin") {
+        const delay = systemPreferences.getUserDefault("InitialKeyRepeat", "integer");
+        const interval = systemPreferences.getUserDefault("KeyRepeat", "integer");
+        return { delay: (delay || 25) * 15, interval: (interval || 6) * 15 };
+    }
+    return { delay: 500, interval: 35 };
+}
+
+/** The hold under way (one at a time, whichever page has the keys). */
+let quitHold: { cancel(): void; repeat(wait: number): void } | null = null;
+
+function startQuitHold(hint: WebContents): void {
+    quitHold?.cancel();
+    const send = (state: "start" | "cancel") => !hint.isDestroyed() && hint.send("quit-hint", { state, duration: QUIT_HOLD });
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    const done = setTimeout(() => app.quit(), QUIT_HOLD);
+    const hold = {
+        cancel() {
+            if (quitHold !== hold) return;
+            quitHold = null;
+            clearTimeout(watchdog);
+            clearTimeout(done);
+            send("cancel");
+        },
+        // (The key counts as released when its next (repeat) keydown is overdue.)
+        repeat(wait: number) {
+            clearTimeout(watchdog);
+            watchdog = setTimeout(() => hold.cancel(), wait + 150);
+        },
+    };
+    quitHold = hold;
+    send("start");
+    hold.repeat(keyRepeat().delay);
+}
+
+/** Cmd+Q in `contents` (a window's page, or a webview in it, whose hint is `hint`'s) is held. */
+function guardQuit(contents: WebContents, hint: WebContents): void {
+    const mac = process.platform === "darwin";
+    contents.on("before-input-event", (event, input) => {
+        const isQ = input.code === "KeyQ";
+        if (input.type === "keyUp") {
+            if (isQ || input.key === (mac ? "Meta" : "Control")) quitHold?.cancel();
+            return;
+        }
+        if (input.type !== "keyDown" || !isQ) return;
+        const mod = mac ? input.meta && !input.control : input.control && !input.meta;
+        if (!mod || input.alt || input.shift) return;
+        // (Also keeps the menu's Quit accelerator from firing.)
+        event.preventDefault();
+        if (quitHold && input.isAutoRepeat) quitHold.repeat(keyRepeat().interval);
+        else startQuitHold(hint);
+    });
+}
 
 app.on("window-all-closed", () => app.quit());
 app.on("before-quit", () => {

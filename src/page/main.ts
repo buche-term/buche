@@ -32,6 +32,15 @@ html, body { height: 100%; margin: 0; background: var(--bu-bg); }
 .buche-problem button, .buche-problems .all { all: unset; cursor: pointer; color: var(--bu-muted, #888); padding: 0 4px; border-radius: 3px; }
 .buche-problem button:hover, .buche-problems .all:hover { color: var(--bu-fg); background: color-mix(in srgb, var(--bu-fg) 12%, transparent); }
 .buche-problems .all { font: 11px var(--bu-font-sans); }
+/* (Cmd+Q held: a card in the middle, its bar filling over the hold.) */
+.buche-quit { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 30; pointer-events: none;
+    padding: 14px 22px 12px; border-radius: 8px; background: var(--bu-bg-alt); border: 1px solid color-mix(in srgb, var(--bu-fg) 15%, transparent);
+    box-shadow: 0 8px 30px rgb(0 0 0 / 0.5); color: var(--bu-fg); font: 14px var(--bu-font-mono); text-align: center;
+    animation: buche-quit-in 0.12s ease-out; }
+.buche-quit .bar { height: 3px; margin-top: 10px; border-radius: 2px; background: var(--bu-err); transform-origin: left;
+    animation: buche-quit-fill linear both; }
+@keyframes buche-quit-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes buche-quit-in { from { opacity: 0; } }
 `);
 
 interface Bridge {
@@ -39,6 +48,8 @@ interface Bridge {
     onMessage(fn: (msg: FromBridge) => void): void;
     /** (Electron's.) The page has drawn the shell's first state: the window can be shown. */
     drawn?(): void;
+    /** (Electron's.) Cmd+Q is held (`start`: it quits after `duration` ms) or let go. */
+    onQuitHint?(fn: (hint: { state: "start" | "cancel"; duration: number }) => void): void;
 }
 
 function webSocketBridge(): Bridge {
@@ -142,6 +153,20 @@ session.onStolen = (yes) => {
     document.body.append(stolen);
     button.focus();
 };
+// (Cmd+Q held: quitting takes a hold (electron/main.ts), shown here.)
+let quitHint: HTMLElement | null = null;
+w.bucheBridge?.onQuitHint?.(({ state, duration }) => {
+    quitHint?.remove();
+    quitHint = null;
+    if (state !== "start") return;
+    quitHint = document.createElement("div");
+    quitHint.className = "buche-quit";
+    const bar = document.createElement("div");
+    bar.className = "bar";
+    bar.style.animationDuration = `${duration}ms`;
+    quitHint.append(`Hold ${navigator.platform.startsWith("Mac") ? "⌘Q" : "Ctrl+Q"} to quit`, bar);
+    document.body.append(quitHint);
+});
 // (Links in components, and from webpages (src/host/links.ts): a webpage tab, beside the cell
 // they came from: its workspace key is its content's `data-tab`, the innermost on the way.)
 const cellOf = (e: Event): string | null => {
