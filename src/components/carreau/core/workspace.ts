@@ -870,9 +870,26 @@ export class Workspace {
     return (subject && this.tryDrop(subject, target!)) || null;
   }
 
+  /**
+   * What directional cell operations (move, swap, insert, send beside or into a neighbour)
+   * measure from: a cell in a prompt column (directly, or in splits there), the whole column —
+   * its holder pane, if it's a group's root — so that up from it is what's above the column,
+   * and a side of it, the column's. Anything else: itself.
+   */
+  directionalBase(id: string): string {
+    const idx = this.index();
+    for (let p = idx.parent(id); p && p.type !== "slot"; p = idx.parent(p.id)) {
+      if ((p.type as string) === "prompt-column") return idx.holder(p.id)?.id ?? p.id;
+    }
+    return id;
+  }
+
   /** Where `place` drops (see `place`). */
   private placeTarget(spec: PlaceSpec): DropTarget | null {
-    const from = this.selection.id;
+    // (A direction from the focus, or a side of it: from a cell in a prompt column, of the
+    // column as a whole (see `directionalBase`).)
+    const directional = spec.base === undefined ? spec.split !== "tab" : typeof spec.base === "string" && spec.base in DIRECTION_SIDE;
+    const from = directional ? this.directionalBase(this.selection.id) : this.selection.id;
     const r = spec.base === undefined ? { id: from, last: from } : this.walk(from, spec.base);
     let target: DropTarget | null = null;
     if (r.id) {
@@ -1020,7 +1037,7 @@ export class Workspace {
     const src = this.findTab(id)?.pane ?? this.node(id);
     if (src?.type !== "pane") return null;
     // A side: into the neighbour's tabs (its most recently focused pane's), as moveInto does.
-    if (to in DIRECTION_SIDE) return this.placeDrop({ split: "tab", base: [{ id: src.id }, to as Direction], force: true }, { id });
+    if (to in DIRECTION_SIDE) return this.placeDrop({ split: "tab", base: [{ id: this.directionalBase(src.id) }, to as Direction], force: true }, { id });
     // A name: into that pane's own tabs (even if it shows a group).
     const dest = this.paneByName(to);
     const subject = dest && dest.id !== src.id ? this.subjectOf({ id }) : null;
@@ -1036,7 +1053,7 @@ export class Workspace {
     return this.withOperand(() => {
       const tab = this.spawnTab();
       return tab ? this.place(spec, tab) : null;
-    }, null);
+    }, null, this.insertOperand());
   }
 
   /**
@@ -1052,7 +1069,7 @@ export class Workspace {
       this.noteOpener(tab.id);
       this.record(() => this.setTrees([...this.trees(), pane], [...this.floating, { root: pane, rect }], pane.id));
       return this.node(pane.id) ? pane.id : null;
-    }, null);
+    }, null, this.insertOperand());
   }
 
   /**
@@ -1623,9 +1640,8 @@ export class Workspace {
    * Run a cell operation on the operand. If it isn't the selection, the selection is set to
    * it for the operation, then goes back (one undo step, restoring the selection).
    */
-  withOperand<T>(fn: () => T, none: T): T {
+  withOperand<T>(fn: () => T, none: T, op = this.operand()): T {
     const sel = this.selection;
-    const op = this.operand();
     if (!op) return none;
     if (sameSel(op, sel)) return fn();
     return this.record(() => {
@@ -1636,6 +1652,20 @@ export class Workspace {
         if (this.node(sel.id)) this.selectImpl(sel, true);
       }
     });
+  }
+
+  /**
+   * What insertions act on: the operand; but from a prompt with no cell above it (no operand),
+   * its column as a whole (its holder pane: see `directionalBase`), so a new cell still goes
+   * beside the column, or into the pane next to it.
+   */
+  private insertOperand(): Selection | null {
+    const op = this.operand();
+    if (op) return op;
+    const n = this.selection.range ? null : this.node(this.selection.id);
+    if ((n?.type as string) !== "prompt") return null;
+    const base = this.directionalBase(n!.id);
+    return base !== n!.id ? { id: base } : null;
   }
 
   /** A pane can collapse if its only tab is a group (not a scroll split's). */
@@ -1911,7 +1941,8 @@ export class Workspace {
       if (this.clearMultiSelection()) return;
       const me = this.node(this.selection.id);
       if (this.selection.range || me?.type !== "pane") return;
-      const target = this.neighbour(side, "panes");
+      // (From a cell in a prompt column: a neighbour of the column.)
+      const target = this.neighbour(side, "panes", { id: this.directionalBase(me.id) });
       if (!target) return;
       this.change((forest) => swapNodes(forest, me.id, target.id), () => me.id);
       this.boundary[`${me.id}:${opposite[side]}`] = target;

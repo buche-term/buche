@@ -15,6 +15,7 @@ import { cellAccent } from "./core/colors.ts";
 import { type MenuAction, type MenuSpec, PANE_MENU, TAB_MENU } from "./core/menus.ts";
 import {
     activeGroup,
+    afterActive,
     allTabs,
     type BarMode,
     type Ctx as KindCtx,
@@ -499,6 +500,22 @@ export class CarreauView implements DndHost {
         const inner = !p.tabs.length && this.slotTabOf(p.id) ? p : front?.data?.slot ? this.emptyRootOf(front) : null;
         if (inner) return this.newTabIn(inner);
         return !!this.ws.spawnTabInto(p.id);
+    }
+
+    /** The focused cell's tab, moved out of the streams it is in (a prompt's, a scroll split's)
+     *  to a tab of its own in the pane holding them: beside the prompt's tab. (A cell in no
+     *  stream: nothing.) The focus stays as for any cell operation (from a prompt: there). */
+    moveTabOuter(): boolean {
+        return this.ws.withOperand(() => {
+            const sel = this.ws.node(this.ws.selection.id);
+            const tab = sel?.type === "pane" && !this.ws.selection.range ? sel.tabs[sel.active] : undefined;
+            const dest = sel && this.outerPane(sel.id);
+            if (!tab || !dest || dest.id === sel.id) return false;
+            const result = this.ws.tryDrop({ kind: "tab", tabId: tab.id }, afterActive(dest));
+            if (!result) return false;
+            this.ws.commitDrop(result);
+            return true;
+        }, false);
     }
 
     /** A new tab's group (a slot) that `paneId` is the empty root of. */
@@ -991,15 +1008,21 @@ export class CarreauView implements DndHost {
         for (const tree of this.ws.trees()) for (const { node } of walk(tree)) if (node.type === "prompt") prompts.push(node.id);
         const sel = this.ws.selection.id;
         const here = prompts.find((p) => p === sel || this.promptSelected(p));
-        const id = here ?? (this.lastPrompt && prompts.includes(this.lastPrompt) ? this.lastPrompt : prompts[0]);
+        let id = here ?? (this.lastPrompt && prompts.includes(this.lastPrompt) ? this.lastPrompt : prompts[0]);
         if (!id) return;
         this.setNavMode("off");
         this.promptFocus++;
-        // (Its tab in front, if another tab of its pane was: a new tab beside it, say.)
         const idx = this.ws.index();
         const col = idx.parent(id);
         const at = col && idx.holderTab(col.id);
-        if (at && at.pane.active !== at.index) this.ws.activateTab(at.pane.id, at.index);
+        if (at && at.pane.active !== at.index) {
+            // (Its pane shows another prompt's tab (merged prompt tabs): that one, as it is. Else
+            // its tab in front: a new tab beside it, say.)
+            const shown = activeGroup(at.pane)?.children[0];
+            const other = shown?.type === "prompt-column" ? (shown as SplitNode).children.at(-1) : undefined;
+            if (other?.type === "prompt") id = other.id;
+            else this.ws.activateTab(at.pane.id, at.index);
+        }
         this.ws.select({ id });
         this.bump();
     }

@@ -74,10 +74,14 @@ export const DEFAULT_KEYS: KeysConfig = {
             ]),
         },
         KeyS: each((d, target) => [[`Arrow${d}`, { id: "swap", args: { target } }]]),
-        KeyA: each((d, target) => [
-            [`Arrow${d}`, { id: "move", args: { target, into: true } }],
-            [`Shift+Arrow${d}`, { id: "move", args: { target } }],
-        ]),
+        KeyA: {
+            // (Out of the prompt's stream, to a tab of its own beside the prompt's.)
+            KeyT: { id: "move", args: { target: "tab" } },
+            ...each((d, target) => [
+                [`Arrow${d}`, { id: "move", args: { target, into: true } }],
+                [`Shift+Arrow${d}`, { id: "move", args: { target } }],
+            ]),
+        },
     },
     shortcuts: {
         "Ctrl+Tab": "nextTab",

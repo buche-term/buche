@@ -528,11 +528,18 @@ carreauActions.define({
 
 carreauActions.define({
   id: "move",
-  title: (a) => (a.into ? `Move tab into the pane ${a.target}` : `Move tab ${a.target}`),
-  description: (a) => (a.into ? `Move the focused tab into the pane ${where(a.target)}` : `Move the focused tab to a new pane ${where(a.target)}`),
+  title: (a) => (a.target === "tab" ? "Move to a new tab" : a.into ? `Move tab into the pane ${a.target}` : `Move tab ${a.target}`),
+  description: (a) =>
+    a.target === "tab"
+      ? "Move the focused cell out of the stream it is in (a prompt's) to a tab of its own, beside the prompt's"
+      : a.into
+        ? `Move the focused tab into the pane ${where(a.target)}`
+        : `Move the focused tab to a new pane ${where(a.target)}`,
   categories: ["tabs", "layout"],
-  params: { ...dirParam, into: { values: [true, false], default: false } },
-  run({ ws }, a) {
+  params: { target: { values: [...DIR, "tab"] }, into: { values: [true, false], default: false } },
+  check: (a) => (a.into && !isDir(a.target) ? "`into` needs a direction" : null),
+  run({ ws, view }, a) {
+    if (a.target === "tab") return void view.moveTabOuter();
     const dir = a.target as Dir;
     ws.moveTab(a.into ? { split: "tab", base: dir, force: true } : { split: DIRECTION_SIDE[dir] });
   },
