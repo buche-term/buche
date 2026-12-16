@@ -1307,6 +1307,18 @@ export class CarreauView implements DndHost {
                 this.ws.emit();
                 this.ws.endResize(token);
             }),
+            // (Double-click: all the split's children share its space equally (the weights keep
+            // their total).)
+            onDblClick: () => {
+                const split = this.ws.node(parent.id) as SplitNode | undefined;
+                if (!split) return;
+                const each = split.children.reduce((s, c) => s + c.weight, 0) / split.children.length;
+                if (split.children.every((c) => c.weight === each)) return;
+                const token = this.ws.beginResize(`equalize:${parent.id}`);
+                for (const c of (this.ws.node(parent.id) as SplitNode).children) c.weight = each;
+                this.ws.emit();
+                this.ws.endResize(token);
+            },
         });
     }
 
