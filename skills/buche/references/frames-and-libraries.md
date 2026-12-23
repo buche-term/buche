@@ -19,16 +19,16 @@ your components and frames.
   digits of a hash over the names and contents): a new version of a file gets a new id.
 - A file is either on disk, `{"file": "/absolute/path", "mimetype", "proof"}`, or inline,
   `{"content": "...", "encoding"?: "base64", "mimetype"}`.
-- `proof`: HMAC-SHA256 of the file's content, keyed by `$BUCHE_LIB_SALT` taken as UTF-8 bytes,
+- `proof`: HMAC-SHA256 of the file's content, keyed by the greeting's `lib_salt` (`$BUCHE_CHANNEL`) taken as UTF-8 bytes,
   in hex. The shell recomputes it and refuses a file whose proof doesn't match (you can't make
-  it read a file you can't read). When `$BUCHE_LIB_SALT` isn't set, send the content inline.
+  it read a file you can't read). When there is no salt, send the content inline.
 - `import_map`: what bare specifiers in your modules mean, as in a browser import map. Targets
   must be libraries declared to your scope too.
 - Paths are `/<id>/<file>`. Your scope sees only libraries declared to it.
 
 ```python
-import hashlib, hmac, os
-salt = os.environ.get("BUCHE_LIB_SALT")
+import hashlib, hmac, json, os
+salt = json.loads(os.environ.get("BUCHE_CHANNEL") or "{}").get("lib_salt")
 def entry(path, mimetype):
     data = open(path, "rb").read()
     if salt:
@@ -42,11 +42,11 @@ def entry(path, mimetype):
 ```json
 {"type": "components", "components": {
   "chart": {"module": "/chart-3f9a1c0d2b7e4a51/chart.js", "export": "default",
-            "style": "/chart-3f9a1c0d2b7e4a51/chart.css"}}}
+            "style": {"file": "/chart-3f9a1c0d2b7e4a51/chart.css"}}}}
 ```
 
-An ES module whose export (`default` unless said) is the component (`(node, ctx) => tree` or
-`{render, style}`). It may import `./util.js` (same library), `/<other-id>/x.js` (another
+An ES module whose export (`default` unless said) is the component's render, `(node, ctx) =>
+tree`; its style sheet is the definition's `style` (css, or `{"file"}`: one of the library's). It may import `./util.js` (same library), `/<other-id>/x.js` (another
 library of the scope), and bare names through `import_map`; static imports only. buche compiles
 it and links it in your scope's compartment: still confined (no DOM, no network). Pure libraries
 work this way (d3's scales and shapes, date math, parsers). The style sheet's `url(...)`s and

@@ -168,10 +168,10 @@ test("table: c copies the focus (tab-separated); Enter on a read-only row activa
 
 test("ctx.copy: honoured right after a user event in the instance, not otherwise", async () => {
     // (A component that copies from a timer, long after anything happened; and on a click.)
-    const copier = `{ render(node, ctx) {
+    const copier = `(node, ctx) => {
         if (!ctx.state) { ctx.setState(1); ctx.after(2500, (n, c) => c.copy("sneaky")); }
         return ctx.h("button", { class: "copy", onClick: () => ctx.copy("clicked") }, "copy");
-    } }`;
+    }`;
     const { page } = await open({ $component: "t:copier" }, {}, { "": { "t:copier": copier } });
     await page.evaluate(() => navigator.clipboard.writeText("before"));
     await page.waitForTimeout(3000);

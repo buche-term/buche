@@ -14,11 +14,20 @@ import signal
 import stat
 import sys
 
-FD = int(os.environ.get("BUCHE_FD", "0") or 0)
-try:
-    if not (FD > 0 and stat.S_ISSOCK(os.fstat(FD).st_mode)):
-        raise OSError
-except OSError:
+def channel_fd() -> int:
+    """The channel's fd, as the greeting ($BUCHE_CHANNEL) names it; 0 outside of buche."""
+    try:
+        greeting = json.loads(os.environ.get("BUCHE_CHANNEL") or "null")
+        fd = greeting.get("fd", 3)
+        st = os.fstat(fd)
+    except (ValueError, AttributeError, OSError):
+        return 0
+    socket = greeting.get("socket")
+    return fd if not socket or [st.st_dev, st.st_ino] == socket else 0
+
+
+FD = channel_fd()
+if not FD:
     sys.exit("notes.py: run me in buche (no channel on fd 3)")
 
 LIST = r"""{

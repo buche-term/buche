@@ -7,14 +7,13 @@ import { messages, pageFile, ready, useBrowser, watch } from "./lib.mjs";
 const browser = useBrowser();
 
 const STATE = {
-    $component: "buche:html",
-    style: ".box { color: rgb(255, 0, 0); } b { color: rgb(0, 128, 0); }",
+    $component: { name: "buche:html", style: ".box { color: rgb(255, 0, 0); } b { color: rgb(0, 128, 0); }" },
     content: [
         { tag: "div", attributes: { class: "box", id: "box" }, children: ["Hello ", { tag: "b", children: "world" }] },
         { html: `<p class="p">A &amp; B<br><button id="go" onclick="message:go#7" title='x'>Go</button><img src="javascript:alert(1)" onerror="alert(1)"><script>alert(1)</script></p>` },
         { tag: "input", attributes: { id: "in", oninput: "message:typed" } },
         { tag: "span", attributes: { id: "bad", onclick: "alert(1)" }, children: "bad" },
-        { component: { $component: "buche:html", style: "i { color: rgb(0, 0, 255); }", content: { html: "<i id=inner onclick='message:inner#n'>nested</i>" } } },
+        { component: { $component: { name: "buche:html", style: "i { color: rgb(0, 0, 255); }" }, content: { html: "<i id=inner onclick='message:inner#n'>nested</i>" } } },
     ],
 };
 
@@ -61,7 +60,7 @@ test("html: message:name#id handlers send the event; other values are dropped", 
 
 test("html: a new style sheet with a patch", async () => {
     const { page } = await open();
-    await page.evaluate(() => __buche.patch([{ op: "replace", path: "/style", value: ".box { color: rgb(1, 2, 3); }" }]));
+    await page.evaluate(() => __buche.patch([{ op: "replace", path: "/$component/style", value: ".box { color: rgb(1, 2, 3); }" }]));
     await page.waitForTimeout(150);
     assert.equal(await color(page, "#box"), "rgb(1, 2, 3)");
     // (The old sheet is gone: its rule for b too.)

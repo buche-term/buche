@@ -1,6 +1,6 @@
 ---
 name: buche
-description: Write programs that draw interactive interfaces in the buche terminal, over its raw JSON protocol on file descriptor 3 ($BUCHE_FD). Covers detecting buche, the handshake (ack/welcome), sending a state and JSON Patches, defining confined components ((node, ctx) => tree), handling messages from the interface, the default components (buche:table, buche:editor, buche:agent, buche:html, buche:json, buche:carreau, buche:pty), tabs, closing, extra views, pipelines, frame components (sandboxed iframes), libraries and blobs (video, images, streams of frames by byte range). Use when writing or debugging any program, in any language, meant to show more than text in buche, or when asked how buche's protocol works.
+description: Write programs that draw interactive interfaces in the buche terminal, over its raw JSON protocol on file descriptor 3 (its greeting: $BUCHE_CHANNEL). Covers detecting buche, the handshake (ack/welcome), sending a state and JSON Patches, defining confined components ((node, ctx) => tree), handling messages from the interface, the default components (buche:table, buche:editor, buche:agent, buche:html, buche:json, buche:carreau, buche:pty), tabs, closing, extra views, pipelines, frame components (sandboxed iframes), libraries and blobs (video, images, streams of frames by byte range). Use when writing or debugging any program, in any language, meant to show more than text in buche, or when asked how buche's protocol works.
 ---
 
 # Programming for buche
@@ -24,28 +24,43 @@ Files next to this one:
 
 ## 1. The channel
 
-The shell gives each command it runs a channel: a socket on **fd 3**, named by `$BUCHE_FD`.
+The shell gives each command it runs a channel: a socket on **fd 3**, and a **greeting** in
+`$BUCHE_CHANNEL` that says all about it. It is the only variable: there is no other to look at.
 Messages are JSON objects, **one per line**, in both directions (a line is at most 16 MB).
 
 Detect it, and fall back to plain output when it isn't there (a pipe to a file, another
 terminal, CI):
 
 ```sh
-[ -S /dev/fd/3 ] || exec ls "$@"          # bash: not in buche, behave as usual
+[ -n "$BUCHE_CHANNEL" ] && [ -S /dev/fd/3 ] || exec ls "$@"   # not in buche: behave as usual
 ```
 
 ```python
-fd = int(os.environ.get("BUCHE_FD", "0") or 0)
-try:
-    in_buche = fd > 0 and stat.S_ISSOCK(os.fstat(fd).st_mode)
-except OSError:
-    in_buche = False
+def channel_fd():
+    """The channel's fd, as the greeting names it; None outside of buche."""
+    try:
+        greeting = json.loads(os.environ.get("BUCHE_CHANNEL") or "null")
+        fd = greeting.get("fd", 3)
+        st = os.fstat(fd)
+    except (ValueError, AttributeError, OSError):
+        return None
+    socket = greeting.get("socket")   # [dev, ino]: a greeting naming another socket is stale
+    return fd if not socket or [st.st_dev, st.st_ino] == socket else None
 ```
 
-`$BUCHE_CHANNEL` holds a greeting (JSON: `protocol`, `fd`, `address`, `upstreams`,
-`downstreams` in a pipeline, `lib_salt`, `command`), there only when fd 3 is really the channel.
-`$BUCHE_LIB_SALT` is your key for library proofs (section 9). Don't let your children inherit the
-channel unless you mean to: set close-on-exec on fd 3 once you've claimed it.
+The greeting is JSON, with what is known of your channel:
+
+- `protocol` (1), `fd` (3), `socket` (`[dev, ino]` of your end, compare with `fstat`);
+- `address`, and `upstreams` / `downstreams` in a pipeline;
+- `lib_salt`: your key for library proofs (section 9);
+- `command`: the command request you run for, as buche sent it (`text`, the prompt's
+  `selection`, `anchor`...);
+- `session`: the session's name, for the shell of `buche --session`.
+
+Your terminal's size, when you run in one, is in `$BUCHE_PTY_COLS` / `$BUCHE_PTY_ROWS` (not the
+channel's business: they're there without one). Don't let your children inherit the channel
+unless you mean to: set close-on-exec on fd 3 once you've claimed it, and take `BUCHE_CHANNEL`
+out of their environment.
 
 ## 2. The handshake
 
@@ -113,11 +128,21 @@ else, send your own, by name, **before the state that uses them**:
 {"type": "components", "components": {"notes:list": "(node, ctx) => ctx.html`<ul>${node.items.map((_, i) => ctx.render(\"items\", i))}</ul>`"}}
 ```
 
-A component is **source text** (it can't close over anything of yours):
+A component is **source text** for `(node, ctx) => tree` (it can't close over anything of
+yours), or an object with the shape of a `$component` value:
 
-- `(node, ctx) => tree`, or
-- `{render(node, ctx), style}` as source: `style` is a style sheet for that component's own
-  output only (its children's shadow roots are out of its reach).
+- `{"render": source, "style"?: css}`: `style` is a style sheet for that component's own output
+  only (its children's shadow roots are out of its reach).
+- `{"base": name, "style"?: css, ...params}`: another component (yours or `buche:*`),
+  specialized: its style sheet, then this one; `params` are defaults for `ctx.params` (a node's
+  own `$component` params win). `{"myapp:card": {"base": "buche:html", "style": ".card {...}"}}`.
+- `{"module": ...}`, `{"frame": ...}`: section 9.
+
+On a node, `"$component": {"name": "buche:table", "style": "td { padding: 0 }"}` gives that one
+node a style sheet, after its component's (`style` is never in `ctx.params`). Without a `name`,
+`$component` is a definition, inline: `{"render": "(node, ctx) => ...", "style"?}` or `{"base":
+"buche:html", "style"?}`, no `components` message needed. A shortcut for a one-off view: it is
+evaluated each time the node is drawn, and every node carries it, so name components you repeat.
 
 Sending a name again replaces it. Prefix your names (`myapp:row`); `buche:*` are the defaults.
 Components are per program (per scope): another program's components never mix with yours.
@@ -150,9 +175,6 @@ What `ctx` offers:
   never sent to you), `ctx.state` / `ctx.setState(v)` (ephemeral, per drawing).
 - **Time**: `ctx.after(ms, fn)`: `fn(node, ctx)` in about `ms` (50 at least); returns a cancel
   function. Coarse on purpose.
-- **A style sheet of the node's own**: `ctx.style(css)` while rendering: added after the
-  component's `style`, for this drawing only (one that changes rarely: each distinct sheet is
-  kept by the page).
 - Also: `ctx.copy(text)` (clipboard, shortly after a user action), `ctx.memo(key, deps, fn)`
   (skip redrawing a subtree, for big lists), `ctx.ended`, `ctx.params`, `ctx.path`,
   `ctx.isHandle(v)`.
@@ -192,7 +214,8 @@ Available in every scope, never sent. In brief (all parameters in `references/co
   icon}` as it changes (name your `$tab` with it); the page itself can't reach you.
   `wire: true`: every request of the page's comes to you to fetch (`{webpage: "fetch", ...}`,
   answered in `responses`): see the reference.
-- **`buche:html`**: HTML with a style sheet, no component to write: `{style?, content}`,
+- **`buche:html`**: HTML, no component to write: `{content}` (its style sheet:
+  `$component: {name: "buche:html", style}`, or a component `{base: "buche:html", style}`),
   `content` being text, `{html: "<p>..."}`, `{tag, attributes?, children?}`, `{component:
   node}` (a nested node, its own component), or a list. Event attributes take
   `"message:name#id"`: it sends you `{html: name, id, event}`.
@@ -285,10 +308,11 @@ A filter ends when upstream sends `{"type": "close"}` for its data.
 - A **library** is a set of files (JS modules, CSS, images, an HTML page) buche keeps and serves
   to your scope: `{"type": "library", "id": "<16-63 chars of [a-z0-9-]>", "files": {"main.js":
   {"file": "/abs/path", "mimetype": "text/javascript", "proof": "<hex>"}}, "import_map"?}`.
-  The proof is HMAC-SHA256 of the file's content, keyed by `$BUCHE_LIB_SALT` (as UTF-8): the
+  The proof is HMAC-SHA256 of the file's content, keyed by the greeting's `lib_salt` (as UTF-8): the
   shell checks it, so you can only declare files you can read. Small files can go inline:
   `{"content": "...", "mimetype": "..."}`. Files cross once: buche keeps them by hash.
-  A component from a library: `{"module": "/<id>/main.js", "export"?, "style"?}`.
+  A component from a library: `{"module": "/<id>/main.js", "export"?, "style"?}` (`style`: css,
+  or one of the library's files, `{"file": "/<id>/main.css"}`).
 - A **frame component** is an HTML document run in a sandboxed iframe, for what confined
   components can't do (DOM libraries like CodeMirror or d3 with transitions, canvas, timers):
   `{"frame": "<!doctype html>..."}` or `{"frame": "/<id>/index.html"}`. Inside, `window.buche`
@@ -307,8 +331,23 @@ A filter ends when upstream sends `{"type": "close"}` for its data.
   "size"?}`, or `{"type": "blob", "blob": "name", "id", "error": "gone"}` for bytes you no
   longer keep. Keep an index of what's in the stream (frames' offsets, lengths, times) in your
   state, listing only what can still be had. A file's proof is not a library's (a video can be
-  gigabytes): HMAC-SHA256, keyed by the salt, of its size in decimal, `"\n"`, its first 64 KiB
-  and its last 64 KiB (for a file under 128 KiB, those overlap: `data[:65536] + data[-65536:]`).
+  gigabytes, and should play at once): HMAC-SHA256, keyed by the salt, of its size in decimal,
+  `"\n"`, its first 64 KiB, 16 pieces of 4 KiB at places the salt picks, and its last 64 KiB
+  (for a small file, they overlap). Reading only those bytes:
+
+  ```python
+  def blob_proof(salt: bytes, path: str) -> str:
+      size = os.path.getsize(path)
+      h, p = min(65536, size), min(4096, size)
+      with open(path, "rb") as f:
+          def at(o, n): f.seek(o); return f.read(n)
+          msg = b"%d\n" % size + at(0, h)
+          for i in range(16):
+              d = hmac.new(salt, b"sample %d" % i, hashlib.sha256).digest()
+              msg += at(int.from_bytes(d[:8], "big") % (size - p + 1), p)
+          msg += at(size - h, h)
+      return hmac.new(salt, msg, hashlib.sha256).hexdigest()
+  ```
 
 Details, sizing rules and examples: `references/frames-and-libraries.md`.
 

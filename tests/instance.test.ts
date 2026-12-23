@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { Definitions } from "../src/core/directory.ts";
 import type { FromWorker, Rendered, VEl } from "../src/core/protocol.ts";
 import { split } from "../src/core/scopes.ts";
 import type { Json } from "../src/core/types.ts";
@@ -10,7 +11,7 @@ import { Instance } from "../src/worker/instance.ts";
 
 const scope = { evaluate: (src: string) => (0, eval)(src) };
 
-function make(state: Json, defs: Record<string, string>, overlay = {}, opts: { ack?: boolean; limit?: number } = {}) {
+function make(state: Json, defs: Definitions, overlay = {}, opts: { ack?: boolean; limit?: number } = {}) {
     const posted: FromWorker[] = [];
     const sent = new Set<string>();
     const root = split(state)[0]!;
@@ -40,7 +41,7 @@ function make(state: Json, defs: Record<string, string>, overlay = {}, opts: { a
 
 const DEFS = {
     page: `(node, ctx) => ctx.h("div", { class: "page" }, node.title, node.items.map((_, i) => ctx.render("items", i)), ctx.render("panel"))`,
-    item: `{ render: (node, ctx) => ctx.h("button", { onClick: () => ctx.set("n", node.n + 1) }, node.label, ": ", String(node.n)), style: "button { color: red }" }`,
+    item: { render: `(node, ctx) => ctx.h("button", { onClick: () => ctx.set("n", node.n + 1) }, node.label, ": ", String(node.n))`, style: "button { color: red }" },
     peek: `(node, ctx) => ctx.h("span", null, ctx.isHandle(node.panel) ? "handle" : "data", ":", JSON.stringify(node.panel), ":", Object.keys(node.panel).length)`,
 };
 
@@ -423,4 +424,71 @@ test("kept state: plain ephemeral states go to the overlay (changes only); a new
     c.inst.flush();
     c.inst.flush();
     assert.deepEqual(c.take().filter((m) => m.type === "kept"), []);
+});
+
+test("base: another component, specialized: default params, a sheet after its base's; a node's style after that", () => {
+    const defs: Definitions = {
+        tag: { render: `(node, ctx) => ctx.h("i", null, JSON.stringify(ctx.params))`, style: ".base {}" },
+        red: { base: "tag", style: ".red {}", params: { color: "red", size: 1 } },
+        big: { base: "red", params: { size: 2 } },
+        wrap: `(node, ctx) => ctx.h("div", null, ctx.render("a"), ctx.render("b"), ctx.render("c"))`,
+    };
+    const state = {
+        $component: "wrap",
+        a: { $component: "big" },
+        b: { $component: { name: "big", color: "blue", style: ".node {}" } },
+        c: { $component: { name: "buche:json", style: ".json-key { color: red }" }, x: 1 },
+    };
+    const { inst, renders } = make(state, defs);
+    inst.flush();
+    const [r] = renders();
+    const b = byId(r!.boundaries);
+    const text = (id: string) => (b[id]!.tree[0] as VEl).c![0];
+    assert.equal(text("#/a"), JSON.stringify({ color: "red", size: 2 }));
+    assert.equal(text("#/b"), JSON.stringify({ color: "blue", size: 2 }));
+    assert.equal(b["#/a"]!.comp, "big");
+    assert.deepEqual(b["#/a"]!.bases, ["red", "tag"]);
+    assert.equal(r!.sheets![b["#/a"]!.sheet!], ".base {}\n.red {}");
+    assert.equal(r!.sheets![b["#/b"]!.sheet!], ".base {}\n.red {}\n.node {}");
+    assert.match(r!.sheets![b["#/c"]!.sheet!]!, /json-key \{ color: red \}$/);
+});
+
+test("base: an unknown base, a cycle; a render that isn't a function: an error, drawn", () => {
+    const defs: Definitions = {
+        a: { base: "b" },
+        b: { base: "a" },
+        c: { base: "nope" },
+        d: `({ render: () => null })`,
+        wrap: `(node, ctx) => ctx.h("div", null, ctx.render("x"), ctx.render("y"), ctx.render("z"))`,
+    };
+    const { inst, take } = make({ $component: "wrap", x: { $component: "a" }, y: { $component: "c" }, z: { $component: "d" } }, defs);
+    inst.flush();
+    const errors = take().filter((m) => m.type === "error").map((m) => (m as { error: string }).error);
+    assert.equal(errors.length, 3);
+    assert.match(errors[0]!, /cycle \(a -> b -> a\)/);
+    assert.match(errors[1]!, /no component "nope"/);
+    assert.match(errors[2]!, /not a function/);
+});
+
+test("an inline component: `$component` without a name is a definition (render or base), drawn in place", () => {
+    const defs: Definitions = { wrap: `(node, ctx) => ctx.h("div", null, ctx.render("a"), ctx.render("b"), ctx.render("c"))` };
+    const state = {
+        $component: "wrap",
+        a: { $component: { render: `(node, ctx) => ctx.h("b", null, node.v + ":" + ctx.params.k)`, style: "b {}", k: 1 }, v: "x" },
+        b: { $component: { base: "buche:json", style: ".json-key { color: red }" }, v: 2 },
+        c: { $component: { style: "i {}" } },
+    };
+    const { inst, take } = make(state, defs);
+    inst.flush();
+    const posted = take();
+    const r = posted.find((m) => m.type === "render") as Extract<FromWorker, { type: "render" }>;
+    const b = byId(r.boundaries);
+    assert.deepEqual((b["#/a"]!.tree[0] as VEl).c, ["x:1"]);
+    assert.equal(r.sheets![b["#/a"]!.sheet!], "b {}");
+    assert.equal(b["#/b"]!.comp, "(inline)");
+    assert.deepEqual(b["#/b"]!.bases, ["buche:json"]);
+    assert.match(r.sheets![b["#/b"]!.sheet!]!, /json-key \{ color: red \}$/);
+    const errors = posted.filter((m) => m.type === "error").map((m) => (m as { error: string }).error);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0]!, /an inline component: a definition says/);
 });

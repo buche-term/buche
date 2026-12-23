@@ -19,7 +19,7 @@ const name = `test-${process.pid}`;
 writeFileSync(
     join(home, "work", "comp.py"),
     `import json, os, time
-fd = int(os.environ["BUCHE_FD"])
+fd = json.loads(os.environ["BUCHE_CHANNEL"])["fd"]
 def send(m): os.write(fd, (json.dumps(m) + "\\n").encode())
 send({"protocol": 1})
 send({"type": "components", "components": {"comp": """(node, ctx) => ctx.h("div", { class: "compy" }, "drawn " + node.n)"""}})

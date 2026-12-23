@@ -15,8 +15,9 @@ const watch = process.argv.includes("--watch");
 // (Style sheets are imported as text: native components adopt them into shadow roots.)
 const browser = { bundle: true, format: "iife", platform: "browser", target: "es2022", minify: false, legalComments: "none", loader: { ".css": "text" } };
 
-/** A confined component's bundle, as one source (an expression: its definition, the
- *  module's export by that name). */
+/** A confined component's bundle, as a definition: `render`, one source (an expression: the
+ *  module's export by that name, a function, or its `render`), and its `style`, if the export
+ *  says one (`{render, style}`: read here). */
 async function component(entry, name = "default") {
     const out = await esbuild.build({ ...browser, entryPoints: [join(root, entry)], write: false, globalName: "__component" });
     // (SES rejects source holding `<!--` or `-->` (HTML comments, in browsers' sloppy scripts),
@@ -24,8 +25,10 @@ async function component(entry, name = "default") {
     // escaped, they mean the same there. Checked: it must still compile.)
     const text = out.outputFiles[0].text.replace(/<!--/g, "<\\!--").replace(/-->/g, "--\\>");
     const source = `(() => { ${text}; return __component[${JSON.stringify(name)}]; })()`;
-    new vm.Script(source, { filename: entry });
-    return source;
+    const value = new vm.Script(source, { filename: entry }).runInNewContext({});
+    if (typeof value === "function") return { render: source };
+    if (typeof value?.render !== "function") throw new Error(`${entry}: ${name}: neither a function nor {render, style?}`);
+    return { render: `${source}.render`, ...(typeof value.style === "string" ? { style: value.style } : {}) };
 }
 
 /** The stdlib's bundled components: name -> source. */

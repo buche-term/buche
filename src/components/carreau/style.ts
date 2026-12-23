@@ -299,6 +299,8 @@ export const STYLE = `/* ---------- carreau ---------- */
 .carreau-pane.max-through { border: 0; border-radius: 0; background: transparent; }
 .carreau-pane.max-through > .carreau-tabbar, .carreau-pane.max-through > .carreau-wedge { display: none; }
 .carreau-pane.max-through > .carreau-body { background: transparent; }
+/* ...and a split it passes through (a stream: see \`splitV\`), its panel */
+.carreau-split.max-through { background: transparent; box-shadow: none; border-radius: 0; }
 /* a group inside a scroll split: its root sizes to its content along the scroll axis */
 .carreau-group.natural-row > * { flex: none !important; }
 .carreau-group.natural-column { flex-direction: column; }

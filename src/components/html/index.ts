@@ -1,6 +1,7 @@
-// `buche:html`: HTML, given as is, with a style sheet of its own.
+// `buche:html`: HTML, given as is. (Its style sheet: `$component: {name: "buche:html", style}`,
+// or a component of its own, `{base: "buche:html", style}`.)
 //
-// Node: {style?: css, content: html} (each also as a `$component` parameter), where html is:
+// Node: {content: html} (also as a `$component` parameter), where html is:
 //   - a string: text;
 //   - `{html: "<p>Some <b>markup</b></p>"}`: markup, parsed here;
 //   - `{tag, attributes?, children?}`: an element (`children`: html, or a list of them);
@@ -103,8 +104,6 @@ const EVENT = /^message:([^#]*)(?:#(.*))?$/;
 export default function html(node: any, ctx: any): unknown {
     const { h } = ctx;
     const opt = (k: string) => ctx.params?.[k] ?? node?.[k];
-    const style = opt("style");
-    if (typeof style === "string" && style) ctx.style(style);
 
     const handler = (spec: string) => {
         const m = EVENT.exec(spec);

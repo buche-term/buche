@@ -1,4 +1,5 @@
-// The bridge: spawn the shell with its channel on fd 3 ($BUCHE_FD), and relay its lines. Used
+// The bridge: spawn the shell with its channel on fd 3 (its greeting, $BUCHE_CHANNEL, says so),
+// and relay its lines. Used
 // by the web server (web.ts) and by Electron's main process; the protocol itself is the page's
 // business (src/page/session.ts).
 
@@ -8,6 +9,15 @@ import type { Duplex, Readable } from "node:stream";
 import type { FromBridge, ToBridge } from "../page/session.ts";
 
 export const CHANNEL_FD = 3;
+
+/** What a shell's greeting ($BUCHE_CHANNEL) holds: all it is told of its channel. (No `socket`:
+ *  its end is made by the spawn, after the environment. No `address`: the welcome says it.) */
+export interface Greeting {
+    protocol: 1;
+    fd: number;
+    /** The session it runs in (`buche --session`). */
+    session?: string;
+}
 
 /** Each line of `input` that is JSON, parsed, to `fn`; the others (blank lines aside) to `bad`. */
 export function jsonLines(input: Readable, fn: (m: unknown) => void, bad: (line: string) => void = () => {}): void {
@@ -28,7 +38,10 @@ export interface BridgeOptions {
     /** The command (run by `sh -c`). */
     command: string;
     cwd?: string;
+    /** Variables over buche's own environment. */
     env?: Record<string, string>;
+    /** The session it runs in, for its greeting. */
+    session?: string;
 }
 
 /** What a window talks to: a shell of its own (`Bridge`), or a session's (`SessionLink`, in
@@ -49,14 +62,10 @@ export class Bridge implements Link {
     private exited = false;
 
     constructor(opts: BridgeOptions) {
-        const env: Record<string, string> = { ...(process.env as Record<string, string>), ...opts.env, BUCHE_FD: String(CHANNEL_FD) };
-        // (The channels of a buche, or a cq, this one runs in: not this shell's. cq still hands its
-        // tools theirs on $BUCHE_CONTROL_FD, and its relayed processes their greeting in
-        // $BUCHE_CHANNEL.)
-        delete env.BUCHE_CONTROL_FD;
-        delete env.BUCHE_CHANNEL;
-        // (A salt for libraries is from a shell above: this shell's libraries are for buche.)
-        delete env.BUCHE_LIB_SALT;
+        // (Its greeting, in place of one it would inherit: from a buche, or a cq, this one runs in,
+        // naming their channel, and their salt for libraries: this shell's are for buche.)
+        const greeting: Greeting = { protocol: 1, fd: CHANNEL_FD, ...(opts.session !== undefined ? { session: opts.session } : {}) };
+        const env: Record<string, string> = { ...(process.env as Record<string, string>), ...opts.env, BUCHE_CHANNEL: JSON.stringify(greeting) };
         // (An extra stdio pipe is a socket pair: fd 3 is both ways.)
         this.child = spawn("/bin/sh", ["-c", opts.command], {
             cwd: opts.cwd,

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// buche: open a window running a shell that speaks buche's protocol on $BUCHE_FD.
+// buche: open a window running a shell that speaks buche's protocol on fd 3 (its greeting: $BUCHE_CHANNEL).
 //
 //   buche [-c COMMAND] [-d DIR] [--devtools]     an Electron window
 //   buche --web [-c COMMAND] [-d DIR] [--port N] in the browser (a local web server)

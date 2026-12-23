@@ -1,7 +1,7 @@
 # buche
 
 A terminal whose whole interface is a scoped JSON state, drawn by confined components. Programs
-send buche states and patches on the file descriptor `$BUCHE_FD` names (3), and buche draws
+send buche states and patches on the file descriptor their greeting (`$BUCHE_CHANNEL`, JSON) names (3), and buche draws
 them: a shell's prompt and what its commands print (as terminal screens the shell computes),
 tables, workspaces, anything a component can draw. This repository merges what were buche
 (the terminal) and scaphandre (the engine): the engine is `src/core`, `src/worker` and
@@ -42,16 +42,19 @@ of it not implemented yet), `docs/archive/` (the engine's first brief and its re
 
 ## The state
 
-- `$component`: `"name"` or `{"name": ..., ...params}`; unknown or missing → `buche:json`.
+- `$component`: `"name"` or `{"name": ..., "style"?: css, ...params}` (`style`: a style sheet for this node, after its component's; not a param); unknown or missing → `buche:json`. Without a `name`, it is a definition, inline (`{render | base, style?, ...params}`, see below): a shortcut for one-off views, evaluated again each time the node is drawn, so for repeated nodes, name a component.
 - `$id`: names an array member in addresses (`/items/@17`).
 - `$scope`: the subtree belongs to another scope: drawn by that scope's components, and an opaque handle to the enclosing scope's (drawable, unreadable).
 
 ## Components
 
-`{scope: {name: definition}}`. Scopes are `""` (root), `"/notes"`, `"/notes/sketch"`; each sees its own components and the stdlib's, nothing inherited from enclosing scopes. A definition is source text (or, in a `.mjs` map, a function or object, turned back into source: it must not close over anything):
+`{scope: {name: definition}}`. Scopes are `""` (root), `"/notes"`, `"/notes/sketch"`; each sees its own components and the stdlib's, nothing inherited from enclosing scopes. A definition has the shape of a `$component` value, `{render | base | module | frame, style?, ...params}` (`src/core/directory.ts`):
 
-- `(node, ctx) => tree`, or
-- `{render(node, ctx), style}`: `style` is a style sheet for the component's own output only (it can't reach its children, its parent can't reach it).
+- `render`: source text for `(node, ctx) => tree` (in a `.mjs` map, a real function, turned back into source: it must not close over anything). Source alone is `{render: source}`.
+- `base`: another component, specialized: its render, its style sheet then this one's, its params under these. Looked up in the same scope (its own components, `base` ones too, or the stdlib's). Key bindings for the base apply to it too. E.g. `"myapp:warning": {"base": "buche:html", "style": "* { color: red }"}`.
+- `module` (`export`?): a function exported by a library's module; `frame`: a document in a sandboxed iframe (see the buche skill's references).
+- `style`: a style sheet for the component's own output only (it can't reach its children, its parent can't reach it). For a module, `{"file": "/<id>/x.css"}` names one of the library's files.
+- Any other key: a default param (a node's own `$component` params win).
 
 Components run **confined**, in workers: one SES compartment per scope, with no globals (no `window`, `document`, `fetch`; `Date.now()` and `Math.random()` are disabled). A component sees its node (frozen; nested scopes as handles) and its `ctx`:
 

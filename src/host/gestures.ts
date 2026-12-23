@@ -105,6 +105,8 @@ export interface GRec {
     root: HTMLElement;
     /** The component that draws it. */
     comp?: string;
+    /** What it specializes (`$base`), nearest first. */
+    bases?: string[];
 }
 
 export type Emit = (el: Element, rec: GRec, type: string, data: EventData) => void;
@@ -560,7 +562,7 @@ export class Gestures {
             }
             if (!bindings || !(n instanceof ShadowRoot) || n.host.tagName !== "BUCHE-B") continue;
             const rec = this.gh.boundaryOf(n.host);
-            const b = rec && bindings.find((x) => x.component === rec.comp);
+            const b = rec && (bindings.find((x) => x.component === rec.comp) ?? rec.bases?.map((n) => bindings.find((x) => x.component === n)).find((x) => x));
             if (rec && b) {
                 e.preventDefault();
                 e.stopPropagation();

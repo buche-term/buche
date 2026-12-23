@@ -99,12 +99,12 @@ test("directory lookup: a scope sees its own definitions only (no inheritance)",
     assert.deepEqual(visible(dir, []), { a: "1", b: "1" });
 });
 
-test("the demo component map loads into evaluable sources", async () => {
+test("the demo component map loads into definitions whose render is a function", async () => {
     const dir = await loadComponents(new URL("fixtures/demo.components.mjs", import.meta.url).pathname);
     for (const defs of Object.values(dir)) {
-        for (const [name, src] of Object.entries(defs)) {
-            const def = (0, eval)(`(${src})`);
-            assert.ok(typeof def === "function" || typeof def.render === "function", name);
+        for (const [name, def] of Object.entries(defs)) {
+            const src = typeof def === "string" ? def : def.render;
+            assert.equal(typeof (0, eval)(`(${src})`), "function", name);
         }
     }
 });

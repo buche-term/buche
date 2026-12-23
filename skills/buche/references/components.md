@@ -111,12 +111,13 @@ Messages: `{agent: "stop"}`, `{agent: "permission", id, allow}`.
 
 ## `buche:html`
 
-HTML, given as is, with a style sheet of its own: for a one-off view where writing a
-component would be overkill.
+HTML, given as is: for a one-off view where writing a component would be overkill. Its style
+sheet is its `$component`'s `style` (any node's can have one), or that of a component of yours
+based on it: `{"myapp:card": {"base": "buche:html", "style": "..."}}`.
 
 ```json
-{"$component": "buche:html",
- "style": ".card { padding: 4px 8px; border: 1px solid var(--bu-border); } .on { color: var(--bu-ok); }",
+{"$component": {"name": "buche:html",
+                "style": ".card { padding: 4px 8px; border: 1px solid var(--bu-border); } .on { color: var(--bu-ok); }"},
  "content": [
    {"tag": "div", "attributes": {"class": "card"}, "children": [
      {"html": "<b>build</b> <span class='on'>passing</span>"},
@@ -126,8 +127,6 @@ component would be overkill.
 
 Node:
 
-- `style`: a style sheet, for this node's drawing only (nested components are out of its
-  reach). It may change; each distinct sheet is kept by the page, so don't animate with it.
 - `content`: HTML, which is any of
   - a string: text;
   - `{"html": "<p>markup</p>"}`: markup, parsed leniently;

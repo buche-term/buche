@@ -2,6 +2,8 @@
 // source, in the scope's compartment), and are a contract: their input only
 // changes compatibly, or under a new name.
 
+import type { Definition } from "../core/directory.ts";
+
 /** `buche:json`: a value, plainly; nodes naming a component, and nested
  *  scopes, are drawn by their own. */
 function json(node: unknown, ctx: any): unknown {
@@ -43,15 +45,11 @@ const JSON_STYLE = `
 .json-null, .json-empty { color: var(--bu-muted); }
 `;
 
-declare const __BUCHE_BUNDLED__: Record<string, string> | undefined;
+declare const __BUCHE_BUNDLED__: Record<string, Definition> | undefined;
 
-/** A component's source, from a function and a style sheet. */
-const source = (fn: Function, style?: string) =>
-    style ? `{ render: ${fn.toString()}, style: ${JSON.stringify(style)} }` : fn.toString();
-
-export const BUILTINS: Record<string, string> = {
-    "buche:json": source(json, JSON_STYLE),
-    // (Bundled from src/components by scripts/build.mjs: one source each. buche:carreau,
+export const BUILTINS: Record<string, Definition> = {
+    "buche:json": { render: json.toString(), style: JSON_STYLE },
+    // (Bundled from src/components by scripts/build.mjs: one definition each. buche:carreau,
     // buche:pty and buche:pty-line, buche:table, buche:agent...)
     ...(typeof __BUCHE_BUNDLED__ === "object" ? __BUCHE_BUNDLED__ : {}),
 };

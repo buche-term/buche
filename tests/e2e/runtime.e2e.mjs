@@ -53,8 +53,8 @@ const labDir = await loadComponents(writeComponents("lab", lab[""], ["", "slow",
 /** A component map with `defs` in each of `scopes`. */
 function writeComponents(name, defs, scopes = [""]) {
     const f = join(tempDir(), `${name}.components.mjs`);
-    const src = (v) => (typeof v === "function" ? v.toString() : `{ style: ${JSON.stringify(v.style)}, render: ${v.render.toString()} }`);
-    const body = Object.entries(defs).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(src(v))}`).join(",\n");
+    const def = (v) => (typeof v === "function" ? v.toString() : { style: v.style, render: v.render.toString() });
+    const body = Object.entries(defs).map(([k, v]) => `${JSON.stringify(k)}: ${JSON.stringify(def(v))}`).join(",\n");
     writeFileSync(f, `export default { ${scopes.map((s) => `${JSON.stringify(s)}: { ${body} }`).join(",\n")} };`);
     return f;
 }

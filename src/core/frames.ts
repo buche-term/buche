@@ -14,11 +14,12 @@ export function frameOf(code: unknown): string | undefined {
     return undefined;
 }
 
-/** A component in a library's module: `{"module": "/<id>/file.js", "export"?, "style"?}`. */
+/** A component in a library's module: `{"module": "/<id>/file.js", "export"?, "style"?}`, where
+ *  `style` is a style sheet, or one of the library's files (`{"file": "/<id>/file.css"}`). */
 export interface ModuleCode {
     module: string;
     export?: string;
-    style?: string;
+    style?: string | { file: string };
 }
 
 /** A component's code, if it names a module. */
@@ -26,10 +27,12 @@ export function moduleOf(code: unknown): ModuleCode | undefined {
     if (!code || typeof code !== "object" || Array.isArray(code)) return undefined;
     const c = code as { module?: unknown; export?: unknown; style?: unknown };
     if (typeof c.module !== "string") return undefined;
+    const style = c.style;
+    const file = style && typeof style === "object" ? (style as { file?: unknown }).file : undefined;
     return {
         module: c.module,
         ...(typeof c.export === "string" ? { export: c.export } : {}),
-        ...(typeof c.style === "string" ? { style: c.style } : {}),
+        ...(typeof style === "string" ? { style } : typeof file === "string" ? { style: { file } } : {}),
     };
 }
 

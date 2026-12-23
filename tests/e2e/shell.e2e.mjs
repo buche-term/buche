@@ -1,4 +1,4 @@
-// buche with a real shell (coquille), through the web server: the protocol on $BUCHE_FD, the
+// buche with a real shell (coquille), through the web server: the protocol on fd 3 (its greeting, $BUCHE_CHANNEL), the
 // shell's view (its prompt, `buche:prompt`; its commands' cells, `buche:entry`; a shell it runs,
 // `buche:nest`), commands' terminals (the emulator runs in cq), programs that draw on their own
 // channel, cq in cq. `npm run e2e`, after `npm run build`; needs cq (see ./shell-lib.mjs).
@@ -74,7 +74,7 @@ while IFS= read -r line <&3; do :; done
 writeFileSync(
     join(work, "editor.py"),
     `import json, os
-fd = int(os.environ["BUCHE_FD"])
+fd = json.loads(os.environ["BUCHE_CHANNEL"])["fd"]
 def send(m): os.write(fd, (json.dumps(m) + "\\n").encode())
 send({"protocol": 1})
 send({"type": "state", "state": {"$component": "buche:editor", "value": "x = 1\\n", "language": "python"}})
@@ -96,7 +96,7 @@ while True:
 writeFileSync(
     join(work, "webpage.py"),
     `import json, os, sys
-fd = int(os.environ["BUCHE_FD"])
+fd = json.loads(os.environ["BUCHE_CHANNEL"])["fd"]
 def send(m): os.write(fd, (json.dumps(m) + "\\n").encode())
 send({"protocol": 1})
 send({"type": "state", "state": {"$component": "buche:webpage", "url": sys.argv[1]}})
@@ -108,7 +108,7 @@ while os.read(fd, 65536): pass
 writeFileSync(
     join(work, "frame.py"),
     `import json, os
-fd = int(os.environ["BUCHE_FD"])
+fd = json.loads(os.environ["BUCHE_CHANNEL"])["fd"]
 def send(m): os.write(fd, (json.dumps(m) + "\\n").encode())
 HTML = """<div id="out">...</div><button id="b">inc</button><input id="i">
 <script>
@@ -148,8 +148,8 @@ writeFileSync(join(work, "chartlib", "chart.css"), ".chart { color: rgb(1, 2, 3)
 writeFileSync(
     join(work, "lib.py"),
     `import hashlib, hmac, json, os
-fd = int(os.environ["BUCHE_FD"])
-salt = os.environ["BUCHE_LIB_SALT"].encode()
+fd = json.loads(os.environ["BUCHE_CHANNEL"])["fd"]
+salt = json.loads(os.environ["BUCHE_CHANNEL"])["lib_salt"].encode()
 def send(m): os.write(fd, (json.dumps(m) + "\\n").encode())
 here = os.path.join(os.getcwd(), "chartlib")
 def entry(name, mime):
@@ -159,7 +159,7 @@ LIB = "chartlib-0123456789abcdef"
 send({"protocol": 1})
 send({"type": "library", "id": LIB, "files": {"chart.js": entry("chart.js", "text/javascript"),
     "util.js": entry("util.js", "text/javascript"), "chart.css": entry("chart.css", "text/css")}})
-send({"type": "components", "components": {"chart": {"module": f"/{LIB}/chart.js", "export": "chart", "style": f"/{LIB}/chart.css"}}})
+send({"type": "components", "components": {"chart": {"module": f"/{LIB}/chart.js", "export": "chart", "style": {"file": f"/{LIB}/chart.css"}}}})
 send({"type": "state", "state": {"$component": "chart", "n": 21}})
 buf = b""
 while True:
@@ -176,7 +176,7 @@ while True:
 writeFileSync(
     join(work, "steal.py"),
     `import json, os
-fd = int(os.environ["BUCHE_FD"])
+fd = json.loads(os.environ["BUCHE_CHANNEL"])["fd"]
 def send(m): os.write(fd, (json.dumps(m) + "\\n").encode())
 send({"protocol": 1})
 send({"type": "components", "components": {"stolen": {"module": "/chartlib-0123456789abcdef/chart.js", "export": "chart"}}})
@@ -189,7 +189,7 @@ while os.read(fd, 65536): pass
 writeFileSync(
     join(work, "liar.py"),
     `import hashlib, json, os
-fd = int(os.environ["BUCHE_FD"])
+fd = json.loads(os.environ["BUCHE_CHANNEL"])["fd"]
 def send(m): os.write(fd, (json.dumps(m) + "\\n").encode())
 known = hashlib.sha256(open(os.path.join(os.getcwd(), "chartlib", "chart.js"), "rb").read()).hexdigest()
 send({"protocol": 1})
@@ -235,8 +235,18 @@ writeFileSync(join(work, "otherlib", "secret.js"), "export const secret = 1;\n")
 writeFileSync(
     join(work, "blobs.py"),
     `import base64, hashlib, hmac, json, os
-fd = int(os.environ["BUCHE_FD"])
-salt = os.environ["BUCHE_LIB_SALT"].encode()
+fd = json.loads(os.environ["BUCHE_CHANNEL"])["fd"]
+salt = json.loads(os.environ["BUCHE_CHANNEL"])["lib_salt"].encode()
+def blob_proof(data):
+    size = len(data)
+    h, p = min(65536, size), min(4096, size)
+    msg = b"%d\\n" % size + data[:h]
+    for i in range(16):
+        d = hmac.new(salt, b"sample %d" % i, hashlib.sha256).digest()
+        o = int.from_bytes(d[:8], "big") % (size - p + 1)
+        msg += data[o:o + p]
+    msg += data[size - h:]
+    return hmac.new(salt, msg, hashlib.sha256).hexdigest()
 def send(m): os.write(fd, (json.dumps(m) + "\\n").encode())
 path = os.path.join(os.getcwd(), "data.bin")
 data = bytes(i % 251 for i in range(300000))
@@ -248,7 +258,7 @@ VIEW = """(node, ctx) => ctx.h("div", { class: "blobs", "data-file": node.file.$
 send({"protocol": 1})
 send({"type": "components", "components": {"blobs": VIEW}})
 send({"type": "state", "state": {"$component": "blobs",
-    "file": {"$blob": {"file": path, "proof": hmac.new(salt, b"%d\\n" % len(data) + data[:65536] + data[-65536:], hashlib.sha256).hexdigest()}, "mimetype": "application/octet-stream"},
+    "file": {"$blob": {"file": path, "proof": blob_proof(data)}, "mimetype": "application/octet-stream"},
     "pic": {"$blob": {"content": SVG}, "mimetype": "image/svg+xml"},
     "live": {"$blob": {"stream": "s"}, "mimetype": "text/plain"}}})
 buf = b""
@@ -273,7 +283,7 @@ while True:
 writeFileSync(
     join(work, "stagewant.py"),
     `import base64, json, os
-fd = int(os.environ["BUCHE_FD"])
+fd = json.loads(os.environ["BUCHE_CHANNEL"])["fd"]
 def send(m): os.write(fd, (json.dumps(m) + "\\n").encode())
 send({"protocol": 1, "reads": True})
 got, asked, buf = {}, False, b""
@@ -302,15 +312,25 @@ time.sleep(1)
 writeFileSync(
     join(work, "media.py"),
     `import hashlib, hmac, json, math, os, struct
-fd = int(os.environ["BUCHE_FD"])
-salt = os.environ["BUCHE_LIB_SALT"].encode()
+fd = json.loads(os.environ["BUCHE_CHANNEL"])["fd"]
+salt = json.loads(os.environ["BUCHE_CHANNEL"])["lib_salt"].encode()
+def blob_proof(data):
+    size = len(data)
+    h, p = min(65536, size), min(4096, size)
+    msg = b"%d\\n" % size + data[:h]
+    for i in range(16):
+        d = hmac.new(salt, b"sample %d" % i, hashlib.sha256).digest()
+        o = int.from_bytes(d[:8], "big") % (size - p + 1)
+        msg += data[o:o + p]
+    msg += data[size - h:]
+    return hmac.new(salt, msg, hashlib.sha256).hexdigest()
 def send(m): os.write(fd, (json.dumps(m) + "\\n").encode())
 rate, n = 8000, 80000
 pcm = b"".join(struct.pack("<h", int(8000 * math.sin(i * 0.3))) for i in range(n))
 data = b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) + b"data" + struct.pack("<I", len(pcm)) + pcm
 path = os.path.join(os.getcwd(), "tone.wav")
 open(path, "wb").write(data)
-proof = hmac.new(salt, b"%d\\n" % len(data) + data[:65536] + data[-65536:], hashlib.sha256).hexdigest()
+proof = blob_proof(data)
 send({"protocol": 1})
 send({"type": "components", "components": {"media": """(node, ctx) => ctx.h("audio", { class: "tone", src: "/blob/" + node.tone.$blob, controls: true })"""}})
 send({"type": "state", "state": {"$component": "media", "tone": {"$blob": {"file": path, "proof": proof}, "mimetype": "audio/wav"}}})
@@ -319,8 +339,8 @@ time.sleep(3)
 `,
 );
 const LIBDIR_PY = `import hashlib, hmac, json, os, sys
-fd = int(os.environ["BUCHE_FD"])
-salt = os.environ["BUCHE_LIB_SALT"].encode()
+fd = json.loads(os.environ["BUCHE_CHANNEL"])["fd"]
+salt = json.loads(os.environ["BUCHE_CHANNEL"])["lib_salt"].encode()
 def send(m): os.write(fd, (json.dumps(m) + "\\n").encode())
 MIME = {".js": "text/javascript", ".css": "text/css", ".html": "text/html", ".svg": "image/svg+xml"}
 def library(lib_id, d, import_map=None):
@@ -341,7 +361,7 @@ writeFileSync(
 library("${FRAMELIB}", "framelib", {"shared": "/${SHAREDLIB}/label.js"})
 send({"type": "components", "components": {
     "viewer": {"frame": "/${FRAMELIB}/index.html"},
-    "pic": {"module": "/${FRAMELIB}/pic.js", "export": "pic", "style": "/${FRAMELIB}/pic.css"}}})
+    "pic": {"module": "/${FRAMELIB}/pic.js", "export": "pic", "style": {"file": "/${FRAMELIB}/pic.css"}}}})
 send({"type": "state", "state": {"$component": "buche:json", "viewer": {"$component": "viewer", "n": 21}, "pic": {"$component": "pic"}}})
 buf = b""
 while True:
@@ -361,7 +381,7 @@ writeFileSync(join(work, "otherlib.py"), LIBDIR_PY + `library("${OTHERLIB}", "ot
 writeFileSync(
     join(work, "refuse.py"),
     `import json, os, signal
-fd = int(os.environ["BUCHE_FD"])
+fd = json.loads(os.environ["BUCHE_CHANNEL"])["fd"]
 def send(m): os.write(fd, (json.dumps(m) + "\\n").encode())
 send({"protocol": 1})
 send({"type": "components", "components": {"stubborn": "(node, ctx) => ctx.h(\\"span\\", {class: \\"stubborn\\"}, node.$closing ? \\"asked to close\\" : \\"here\\")"}})
@@ -568,14 +588,17 @@ test("shell: a program that draws and prints has its output in a tab beside, wha
     assert.equal(cells[id].ui.$component, "both");
     assert.equal(cells[id].term, undefined);
     assert.match(JSON.stringify(cells[`${id}.out`].term.lines), /printed-line/);
+    // (Its output's tab: the terminal's look, its program's name in monospace and a console icon.)
+    assert.deepEqual(cells[`${id}.out`].$tab.label, { parts: [{ text: "sh", style: "mono" }] });
+    assert.equal(cells[`${id}.out`].$tab.icon.mask, true);
     // (One pane, two tabs: what it drew in front.)
     const bar = await page.evaluate(`(() => {
         const all = (${DEEP})(".carreau-tabbar", true);
-        const bar = all.find((b) => [...b.querySelectorAll(".carreau-tab")].some((t) => t.textContent.trim() === "output"));
+        const bar = all.find((b) => [...b.querySelectorAll(".carreau-tab")].some((t) => t.textContent.trim() === "sh"));
         return bar && [...bar.querySelectorAll(".carreau-tab")].map((t) => t.textContent.trim() + (t.classList.contains("active") ? "*" : ""));
     })()`);
     assert.equal(bar.length, 2, JSON.stringify(bar));
-    assert.equal(bar[1], "output");
+    assert.equal(bar[1], "sh");
     assert.ok(bar[0].endsWith("*"), JSON.stringify(bar));
     assert.deepEqual(errors, []);
     await page.close();
@@ -649,7 +672,7 @@ test("shell: a library through a relay that gives no salt (+ssh: stdembed, then 
     // (What +ssh runs, without ssh: the cq beyond has no salt from ours, so it declares its
     // files by hash, and serves them.)
     const stdembed = join(dirname(cq), "stdembed");
-    await run(`env -u BUCHE_LIB_SALT ${stdembed} -u ${stdembed} -w ${cq}`);
+    await run(`${stdembed} -u ${stdembed} -w ${cq}`);
     await waitFor(page, async () => (await prompt("cq/1:ui"))?.context, 15000);
     await page.waitForTimeout(300);
     await page.keyboard.type("python3 lib.py");
@@ -1320,7 +1343,7 @@ test("shell: blobs in cq in cq: the inner shell makes them the outer one's to se
 test("shell: blobs through a relay that gives no salt (+ssh: stdembed, then cq): the shell beyond serves them, through ours, each of its kind", { skip }, async () => {
     const { page, errors, prompt, run } = await open();
     const stdembed = join(dirname(cq), "stdembed");
-    await run(`env -u BUCHE_LIB_SALT ${stdembed} -u ${stdembed} -w ${cq}`);
+    await run(`${stdembed} -u ${stdembed} -w ${cq}`);
     await waitFor(page, async () => (await prompt("cq/1:ui"))?.context, 15000);
     await page.waitForTimeout(300);
     await page.keyboard.type("python3 blobs.py");
@@ -1368,7 +1391,7 @@ test("shell: blobs through a relay run in cq in cq: each shell on the way passes
     await run(cq);
     await waitFor(page, async () => (await prompt("cq/1:ui"))?.context, 15000);
     await page.waitForTimeout(300);
-    await page.keyboard.type(`env -u BUCHE_LIB_SALT ${stdembed} -u ${stdembed} -w ${cq}`);
+    await page.keyboard.type(`${stdembed} -u ${stdembed} -w ${cq}`);
     await page.keyboard.press("Enter");
     await waitFor(page, async () => (await prompt("cq/1:ui/1:ui"))?.context, 15000);
     await page.waitForTimeout(300);

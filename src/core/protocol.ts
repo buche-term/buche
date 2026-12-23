@@ -87,6 +87,9 @@ export interface Rendered {
     id: string;
     /** The component (for errors, and the style sheet). */
     comp: string;
+    /** The components it specializes (`$base` definitions), nearest first: key bindings for
+     *  them apply to it too. */
+    bases?: string[];
     /** Its style sheet's key (see `sheets` in the render message), if any. */
     sheet?: string;
     /** What it draws (its root nodes). */

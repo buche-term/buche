@@ -1,41 +1,34 @@
-// Loading a component map: scope -> component name -> definition.
+// Loading a component map: scope -> component name -> definition (core/directory.ts).
 //
-// - A `.json` file: definitions are JavaScript source strings, or
-//   `{"file": "relative/path.js"}` (the file's content is the source).
-// - A `.js` / `.mjs` module: its default export, where definitions may also
-//   be real functions (`(node, ctx) => ...`) or objects of functions
-//   (`{mount(el, node, ctx) {...}}`): they are turned back into source, so
-//   they must not close over anything from the module.
+// A definition is source text, or `{render | base, style?, ...params}`, where `render` is source
+// text and `style` a style sheet; either may also be `{"file": "relative/path"}` (the file's
+// content), and `{"file": ...}` alone is `{render: {file}}`. In a `.js` / `.mjs` module (its
+// default export), `render` (or the definition itself) may also be a real function: it is
+// turned back into source, so it must not close over anything from the module.
 
 import { readFileSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Directory } from "../core/directory.ts";
+import { type Definition, type Directory, definitionOf } from "../core/directory.ts";
+import type { Json } from "../core/types.ts";
 
-function sourceOf(def: unknown, base: string, where: string): string {
-    if (typeof def === "string") {
-        return def;
-    }
-    if (typeof def === "function") {
-        return functionSource(def);
-    }
-    if (def && typeof def === "object") {
-        const obj = def as Record<string, unknown>;
-        if (typeof obj.file === "string" && Object.keys(obj).length === 1) {
-            return readFileSync(resolve(base, obj.file), "utf8").trim().replace(/;$/, "");
+function definitionFrom(def: unknown, base: string, where: string): Definition {
+    const fileOf = (v: unknown) =>
+        v && typeof v === "object" && typeof (v as { file?: unknown }).file === "string" && Object.keys(v).length === 1 ? (v as { file: string }).file : undefined;
+    const read = (file: string) => readFileSync(resolve(base, file), "utf8").trim().replace(/;$/, "");
+    const text = (v: unknown) => (typeof v === "function" ? functionSource(v) : fileOf(v) !== undefined ? read(fileOf(v)!) : v);
+    try {
+        if (typeof def === "string" || typeof def === "function" || fileOf(def) !== undefined) {
+            return { render: text(def) as string };
         }
-        const members = Object.entries(obj).map(([k, v]) => {
-            if (typeof v === "function") {
-                const src = v.toString();
-                // (A method, `mount(el) {...}`, goes in as is; anything else
-                // as `key: value`.)
-                return isMethod(src, k) ? src : `${JSON.stringify(k)}: ${src}`;
-            }
-            return `${JSON.stringify(k)}: ${JSON.stringify(v)}`;
-        });
-        return `{${members.join(",\n")}}`;
+        if (!def || typeof def !== "object" || Array.isArray(def)) throw new Error("not an object");
+        const obj: Record<string, unknown> = { ...(def as object) };
+        if (obj.render !== undefined) obj.render = text(obj.render);
+        if (obj.style !== undefined) obj.style = fileOf(obj.style) !== undefined ? read(fileOf(obj.style)!) : obj.style;
+        return definitionOf(JSON.parse(JSON.stringify(obj)) as Json);
+    } catch (e) {
+        throw new Error(`${where}: ${(e as Error).message}`);
     }
-    throw new Error(`${where}: a definition is source text, {file}, a function or an object`);
 }
 
 function functionSource(fn: Function): string {
@@ -72,7 +65,7 @@ export async function loadComponents(path: string): Promise<Directory> {
         }
         out[scope] = {};
         for (const [name, def] of Object.entries(defs as Record<string, unknown>)) {
-            out[scope][name] = sourceOf(def, base, `${scope} ${name}`);
+            out[scope][name] = definitionFrom(def, base, `${scope} ${name}`);
         }
     }
     return out;

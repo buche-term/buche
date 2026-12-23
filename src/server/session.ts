@@ -61,7 +61,7 @@ export function runServer(opts: { name: string; command: string; cwd?: string })
     const clients = new Set<Socket>();
     /** The window showing the session (the others were stolen from). */
     let current: Socket | null = null;
-    const shell = new Bridge({ command: opts.command, ...(opts.cwd ? { cwd: opts.cwd } : {}), env: { BUCHE_SESSION: opts.name } });
+    const shell = new Bridge({ command: opts.command, ...(opts.cwd ? { cwd: opts.cwd } : {}), session: opts.name });
     // (Its libraries are kept here, with the shell: windows come and go, and ask.)
     const bridge = new LibraryLink(shell);
     const write = (s: Socket, m: FromBridge) => s.writable && s.write(`${JSON.stringify(m)}\n`);

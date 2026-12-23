@@ -3,7 +3,7 @@
 // scope's compartment): they see their node and their ctx, nothing else, so
 // they must not close over anything here.
 //
-// A definition is `(node, ctx) => tree`, or `{render, style}`: the style sheet
+// A definition is `(node, ctx) => tree`, or `{render, style?, ...params}`: the style sheet
 // applies to the component's own output only.
 
 export default {

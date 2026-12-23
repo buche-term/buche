@@ -1,4 +1,4 @@
-// A session: one process (the shell) speaking buche's protocol on its channel ($BUCHE_FD), and
+// A session: one process (the shell) speaking buche's protocol on its channel (fd 3, as its greeting, $BUCHE_CHANNEL, says), and
 // the page drawing it. The bridge (src/server/bridge.ts: a web server, or Electron's main
 // process) only spawns the process and relays its lines; the protocol is handled here.
 //
@@ -11,6 +11,8 @@
 //                         cells go by default where its cell `anchor` is
 //                     {"type": "patch", "patch": [...], "scope"?}  a JSON Patch on it
 //                     {"type": "components", "components": {name: code}, "scope"?: [...]}
+//                         code: source, or `{render | base | module | frame, style?, ...params}`
+//                         (core/directory.ts)
 //   buche → process   {"type": "welcome", "nonce", "address"}
 //                     {"type": "message", "data": …, "scope"?: [...]}
 //                         what one of its components said; `scope`: from which of its nested
@@ -25,6 +27,7 @@
 // the user's: it starts as one pane, unnamed (id "main": where cells go when nothing says).
 
 import { frameOf, frameStub, LIB_FILE, type ModuleCode, moduleOf, ROOT_TOKEN } from "../core/frames.ts";
+import { type Definition, type Definitions, definitionOf, paramsOf } from "../core/directory.ts";
 import { readPolicy, Retentions } from "../core/retention.ts";
 import { applyPatch, formatPointer, type Patch, type PatchOp, parsePointer } from "../core/json-patch.ts";
 import type { Overlay } from "../core/protocol.ts";
@@ -282,14 +285,15 @@ export class Session {
         }
     }
 
-    /** Components for a scope: source (confined), or a frame's document (`{frame: html}`: the
-     *  host keeps it, and a confined component draws it: core/frames.ts). */
+    /** Components for a scope (core/directory.ts): source, `{render}` and `{base}` as they are;
+     *  a frame's document (`{frame: html}`: the host keeps it, and a confined component draws it:
+     *  core/frames.ts); a library's module, once loaded. */
     private define(path: string[], defs: Obj): void {
         // (The workspace first: started, it starts with no components. A session's replay sends
         // the components before any state.)
         this.boot();
         const scope = `/${path.join("/")}`;
-        const code: Record<string, string> = {};
+        const code: Definitions = {};
         const frames: Record<string, string | { src: string }> = {};
         for (const [name, c] of Object.entries(defs)) {
             const frame = frameOf(c);
@@ -297,24 +301,33 @@ export class Session {
             const key = `${scope}\u0000${name}`;
             const gen = (this.defGens.get(key) ?? 0) + 1;
             this.defGens.set(key, gen);
+            // (What a frame or a module has besides: its style sheet, its params.)
+            const extra = (): Pick<Definition, "style" | "params"> => {
+                const o = c as Obj;
+                return { ...(typeof o.style === "string" && o.style ? { style: o.style } : {}), params: paramsOf(o) };
+            };
             if (frame !== undefined && LIB_FILE.test(frame)) {
                 // (A library's document: loaded from the scope's root, once that's known.)
-                code[name] = frameStub(name);
+                code[name] = { render: frameStub(name), ...extra() };
                 void this.libRoot(path).then((root) => {
                     if (this.defGens.get(key) !== gen) return;
                     this.host.frames({ [scope]: { [name]: root ? { src: root + frame } : `<p style="color: var(--bu-err)">${name}: libraries aren't served here</p>` } });
                     // (Drawn again, now that its document is known.)
-                    this.host.components({ [scope]: { [name]: frameStub(name) } });
+                    this.host.components({ [scope]: { [name]: { render: frameStub(name), ...extra() } } });
                 });
             } else if (frame !== undefined) {
                 frames[name] = frame;
-                code[name] = frameStub(name);
+                code[name] = { render: frameStub(name), ...extra() };
             } else if (mod) {
                 // (Nothing drawn until its modules are here.)
                 code[name] = "() => null";
-                void this.loadModule(path, name, mod, () => this.defGens.get(key) === gen);
-            } else if (typeof c === "string") {
-                code[name] = c;
+                void this.loadModule(path, name, mod, { params: paramsOf(c as Obj) }, () => this.defGens.get(key) === gen);
+            } else {
+                try {
+                    code[name] = definitionOf(c);
+                } catch (e) {
+                    code[name] = failing(name, (e as Error).message);
+                }
             }
         }
         // (The documents first: the stubs draw them as they come.)
@@ -325,26 +338,26 @@ export class Session {
 
     /** A component in a library's module: its module and all it imports (compiled, by the node
      *  side), and its style sheet, then defined (if it wasn't since: `current`). */
-    private async loadModule(path: string[], name: string, mod: ModuleCode, current: () => boolean): Promise<void> {
+    private async loadModule(path: string[], name: string, mod: ModuleCode, extra: Pick<Definition, "params">, current: () => boolean): Promise<void> {
         const scope = path.slice(1);
+        const styleFile = typeof mod.style === "object" ? mod.style.file : undefined;
         const [graph, style] = await Promise.all([
             this.lib("module", scope, mod.module),
-            mod.style !== undefined ? this.lib("file", scope, mod.style) : Promise.resolve(null),
+            styleFile !== undefined ? this.lib("file", scope, styleFile) : Promise.resolve(typeof mod.style === "string" ? { text: mod.style, error: undefined } : null),
         ]);
         if (!current()) return;
         const error = graph.error ?? style?.error;
         const at = `/${path.join("/")}`;
         if (error !== undefined || !graph.entry) {
-            const text = `component ${name}: ${error ?? "no module"}`;
-            this.host.components({ [at]: { [name]: `() => { throw new Error(${JSON.stringify(text)}); }` } });
+            this.host.components({ [at]: { [name]: failing(name, error ?? "no module") } });
             return;
         }
-        // (What its style sheet refers to (`url(...)`: images, fonts), from the scope's root.)
+        // (What its style sheet's file refers to (`url(...)`: images, fonts), from the scope's root.)
         let css = style?.text;
-        if (css !== undefined && mod.style !== undefined && /url\(/i.test(css)) {
+        if (css !== undefined && styleFile !== undefined && /url\(/i.test(css)) {
             const root = await this.libRoot(path);
             if (!current()) return;
-            const base = mod.style;
+            const base = styleFile;
             css = css.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (whole, _q, ref: string) => {
                 if (/^(data|blob):/i.test(ref) || !root) return whole;
                 if (/^[a-z][a-z0-9+.-]*:/i.test(ref)) return "none";
@@ -355,10 +368,9 @@ export class Session {
         this.host.components({
             [at]: {
                 [name]: {
-                    module: graph.entry,
-                    export: mod.export ?? "default",
-                    modules: graph.modules as never,
-                    ...(css !== undefined ? { style: css } : {}),
+                    module: { url: graph.entry, export: mod.export ?? "default", modules: graph.modules as never },
+                    ...(css ? { style: css } : {}),
+                    ...extra,
                 },
             },
         });
@@ -699,4 +711,9 @@ export class Session {
     close(): void {
         this.link.send({ t: "line", m: { type: "close", stream: "feedback" } });
     }
+}
+
+/** A component that only says it doesn't load. */
+function failing(name: string, text: string): Definition {
+    return { render: `() => { throw new Error(${JSON.stringify(`component ${name}: ${text}`)}); }` };
 }

@@ -103,6 +103,8 @@ interface Rec {
     address: string;
     /** The component that draws it. */
     comp?: string;
+    /** What it specializes (see `Rendered.bases`). */
+    bases?: string[];
     host: HTMLElement;
     root: HTMLElement;
     sheet?: string;
@@ -329,6 +331,7 @@ export class Dom {
         for (const b of boundaries) {
             const rec = this.rec(b.id, inst);
             rec.comp = b.comp;
+            rec.bases = b.bases;
             if (b.sheet !== rec.sheet) {
                 rec.sheet = b.sheet;
                 this.applySheets(rec);

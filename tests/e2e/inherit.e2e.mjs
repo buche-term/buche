@@ -17,7 +17,7 @@ mkdirSync(join(home, ".config", "cq"), { recursive: true });
 writeFileSync(
     join(home, ".config", "cq", "config.yaml"),
     `bindings:
-  Ctrl+KeyE: {command: "sh -c 'printf %s \\"$CQ_CURRENT_COMMAND\\" > fired'", inherit: true}
+  Ctrl+KeyE: {command: "sh -c 'printf %s \\"$BUCHE_CHANNEL\\" > fired'", inherit: true}
   Ctrl+KeyG: "touch not-inherited"
 `,
 );
@@ -49,7 +49,7 @@ test("inherit: a prompt's inherited binding fires in a command's cell, relative 
     await page.keyboard.press("Control+g");
     await page.keyboard.press("Control+e");
     await waitFor(page, async () => existsSync(join(work, "fired")) && readFileSync(join(work, "fired"), "utf8"));
-    const request = JSON.parse(readFileSync(join(work, "fired"), "utf8"));
+    const request = JSON.parse(readFileSync(join(work, "fired"), "utf8")).command;
     assert.deepEqual(request.anchor, ["$proc", "cq", cat]);
     assert.equal(request.text ?? "", "");
     assert.ok(!existsSync(join(work, "not-inherited")));

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A counter drawn in a ui cell, over the fd 3 channel, with no library: the
 # button sends a message, the script answers with a patch.
-[ -S /dev/fd/3 ] || { echo "counter.sh: no buche channel on fd 3" >&2; exit 1; }
+[ -n "$BUCHE_CHANNEL" ] && [ -S /dev/fd/3 ] || { echo "counter.sh: no buche channel on fd 3" >&2; exit 1; }
 
 send() { printf '%s\n' "$1" >&3; }
 

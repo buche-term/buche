@@ -1154,7 +1154,10 @@ export class CarreauView implements DndHost {
             if (target && isSplit(target) && max.range) target.children.forEach((c, i) => (i < max.range![0] || i > max.range![1]) && maxHidden.add(c.id));
             for (const n of path.slice(0, -1)) {
                 if (n.type === "pane") maxThrough.add(n.id);
-                else if (isSplit(n)) for (const c of n.children) if (!keep.has(c.id)) maxHidden.add(c.id);
+                else if (isSplit(n)) {
+                    maxThrough.add(n.id);
+                    for (const c of n.children) if (!keep.has(c.id)) maxHidden.add(c.id);
+                }
             }
             for (const n of path) maxPath.add(n.id);
         }
@@ -1261,15 +1264,30 @@ export class CarreauView implements DndHost {
 
     private splitV(h: H, node: SplitNode, c: KindCtx, base: Base, deco: ReturnType<CarreauView["decorations"]>, cell?: { node: PaneNode | SplitNode; axis: "row" | "column" }): unknown {
         const k = kind(node);
-        const childCtx = k.childContext(node, c);
+        // (Something inside maximized: the split only passes it through, its other children
+        // hidden. It lays it out as the root would: a stream's cell, maximized, is a pane like
+        // any other (no cell chrome, its whole height), not a cell sized by its content. Same
+        // elements, other classes: what it shows isn't remounted.)
+        const through = deco.maxThrough.has(node.id);
+        if (through) cell = undefined;
+        const childCtx = through ? rootCtx(c.floating) : k.childContext(node, c);
         const fixed = k.lastFixed ? node.children[node.children.length - 1] : undefined;
         const kids = fixed ? node.children.slice(0, -1) : node.children;
         const framed = !!(k.scroll || fixed);
         const axis = k.axis === "row" ? "carreau-row" : k.axis === "column" ? "carreau-column" : "";
-        const scrollCls = cx(k.scroll && "carreau-scroll", k.scroll && k.axis === "row" && "carreau-scroll-row", k.scroll && k.axis === "column" && "carreau-scroll-column", isSticky(node) && "carreau-reverse");
+        const scroll = k.scroll && !through;
+        const scrollCls = cx(scroll && "carreau-scroll", scroll && k.axis === "row" && "carreau-scroll-row", scroll && k.axis === "column" && "carreau-scroll-column", scroll && isSticky(node) && "carreau-reverse");
+        // (A splitter of this split being dragged: the two children around it are sized from the
+        // offset, and the others share what's left. Their weights are flex-grow factors: summing
+        // to less than 1, they'd only take that fraction of it and leave the rest blank. Same
+        // ratios, rescaled to sum to 1.)
+        const g = this.gesture;
+        const dragging = g?.kind === "splitter" && g.parent === node.id && !childCtx.sizedAlong ? g : null;
+        const rest = dragging ? kids.reduce((s, ch) => (ch.id === dragging.a || ch.id === dragging.b ? s : s + ch.weight), 0) : 0;
+        const flexOf = (ch: LayoutNode) => (dragging && rest > 0 && ch.id !== dragging.a && ch.id !== dragging.b ? `${ch.weight / rest} 1 0` : undefined);
         const children = kids.flatMap((ch, i) => [
             ...(i === 0 ? [] : [childCtx.sizedAlong ? h("div", { key: `gap:${ch.id}`, class: "carreau-gap" }) : this.splitterV(h, node, ch, deco)]),
-            this.nodeV(h, ch, childCtx, deco, cell),
+            this.nodeV(h, ch, childCtx, deco, cell, flexOf(ch)),
         ]);
         const cls = cx(base.classes, "carreau-split", axis, framed && "carreau-framed", !framed && scrollCls);
         const attrs = { key: base.key, "data-id": base["data-id"], "data-measure": base["data-measure"], class: cls, style: base.style };

@@ -1,5 +1,5 @@
 // Electron's main process: buche's windows, each with its shell. The bridge (src/server/
-// bridge.ts) spawns the shell with its channel on $BUCHE_FD and relays its lines to the page
+// bridge.ts) spawns the shell with its channel on fd 3 ($BUCHE_CHANNEL) and relays its lines to the page
 // (dist/index.html), where the protocol is handled (src/page/session.ts).
 //
 // Started by bin/buche: `electron dist/electron/main.cjs`, with the options in $BUCHE_ELECTRON

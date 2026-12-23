@@ -9,18 +9,26 @@ Outside buche (no channel on fd 3), it lists the files as text.
 
 import json
 import os
-import stat
 import sys
 
 DIR = sys.argv[1] if len(sys.argv) > 1 else "."
-FD = int(os.environ.get("BUCHE_FD", "0") or 0)
+def channel_fd() -> int:
+    """The channel's fd, as the greeting ($BUCHE_CHANNEL) names it; 0 outside of buche."""
+    try:
+        greeting = json.loads(os.environ.get("BUCHE_CHANNEL") or "null")
+        fd = greeting.get("fd", 3)
+        st = os.fstat(fd)
+    except (ValueError, AttributeError, OSError):
+        return 0
+    socket = greeting.get("socket")
+    return fd if not socket or [st.st_dev, st.st_ino] == socket else 0
+
+
+FD = channel_fd()
 
 
 def in_buche() -> bool:
-    try:
-        return FD > 0 and stat.S_ISSOCK(os.fstat(FD).st_mode)
-    except OSError:
-        return False
+    return FD > 0
 
 
 def rows() -> list[dict]:

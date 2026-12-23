@@ -18,7 +18,7 @@
 // neither side goes through it (a row of a table, while the cursor moves elsewhere).
 
 import htm from "htm";
-import type { Definitions, ModuleDef } from "../core/directory.ts";
+import { type CompiledModule, type Definition, type Definitions, definitionOf } from "../core/directory.ts";
 import {
     applyPatch,
     formatPointer,
@@ -42,7 +42,7 @@ import {
     type VSame,
 } from "../core/protocol.ts";
 import { addressOf, instanceId, isScopeNode, refuse, scopeName } from "../core/scopes.ts";
-import { isRecord, type Json, type JsonObject, type Spec, specOf } from "../core/types.ts";
+import { INLINE, isRecord, type Json, type JsonObject, type Spec, specOf } from "../core/types.ts";
 import { BUILTINS } from "./builtins.ts";
 
 /** A compartment (or, in tests, plain `eval`). */
@@ -50,7 +50,7 @@ export interface Scope {
     evaluate(source: string): unknown;
     /** A library module's namespace (docs/libraries.md), `modules` (it and what it imports,
      *  compiled) linked in first. */
-    importNow?(url: string, modules: ModuleDef["modules"]): unknown;
+    importNow?(url: string, modules: CompiledModule["modules"]): unknown;
 }
 
 /** What the worker shares between its instances. */
@@ -65,6 +65,10 @@ interface Def {
     render: (node: unknown, ctx: unknown) => unknown;
     style?: string;
     sheet?: string;
+    /** Default params (a `$base` definition's, its base's under them). */
+    params?: JsonObject;
+    /** The components it specializes (`$base`), nearest first. */
+    bases?: string[];
 }
 
 type Handler = { fn: (event: EventData) => void; prevent?: boolean | string[]; except?: string[]; stop?: boolean; rects?: boolean };
@@ -216,8 +220,10 @@ export class Instance {
     private overlay: Overlay;
     private ended: boolean;
     /** Definitions' sources, and those evaluated (lazily: a definition is evaluated on its first use). */
-    private sources = new Map<string, string | ModuleDef>();
+    private sources = new Map<string, Definition>();
     private defs = new Map<string, Def>();
+    /** `$base` definitions being evaluated (a cycle is an error). */
+    private deriving = new Set<string>();
     private gen = 0;
     private memo = new Map<string, Memo>();
     /** internal node -> what components see of it */
@@ -314,7 +320,7 @@ export class Instance {
 
     load(defs: Definitions): void {
         this.defs.clear();
-        this.sources = new Map(Object.entries({ ...BUILTINS, ...defs }));
+        this.sources = new Map(Object.entries({ ...BUILTINS, ...defs }).map(([k, d]) => [k, typeof d === "string" ? { render: d } : d]));
         this.gen++;
         this.dirty = true;
     }
@@ -332,6 +338,24 @@ export class Instance {
         const def = this.define(name, source);
         this.defs.set(name, def);
         return def;
+    }
+
+    /** A node's component: by name, or its definition, inline (evaluated each time: a shortcut,
+     *  for one-off views; nothing is kept). */
+    private defFor(spec: Spec): Def {
+        if (!spec.inline) return this.def(spec.name);
+        let d: Definition;
+        try {
+            d = definitionOf(spec.inline);
+        } catch (err) {
+            const message = `an inline component: ${errorText(err)}`;
+            return {
+                render: () => {
+                    throw new Error(message);
+                },
+            };
+        }
+        return this.define(INLINE, d);
     }
 
     setState(state: Json): void {
@@ -391,7 +415,8 @@ export class Instance {
         // not as they were when the timer was set.)
         const spec = specOf(m.child.node, m.child.override);
         try {
-            t.fn(this.expose(m.child.node, m.child.address === ""), this.ctxFor(m.child, spec, this.overlay[m.child.address]?.local));
+            const { params } = this.paramsFor(this.defFor(spec), spec);
+            t.fn(this.expose(m.child.node, m.child.address === ""), this.ctxFor(m.child, { name: spec.name, params }, this.overlay[m.child.address]?.local));
         } catch (err) {
             this.env.post({ type: "error", inst: this.id, error: `timer: ${errorText(err)}` });
         }
@@ -501,30 +526,26 @@ export class Instance {
 
     // ── Components ──────────────────────────────────────────────────────────
 
-    private define(name: string, source: string | ModuleDef): Def {
+    private define(name: string, d: Definition): Def {
         try {
-            let value: unknown;
-            if (typeof source === "string") {
-                value = this.scope.evaluate(`(${source})`);
-            } else {
+            if (d.base !== undefined) return this.derive(name, d.base, d);
+            let render: unknown;
+            if (d.render !== undefined) {
+                render = this.scope.evaluate(`(${d.render})`);
+            } else if (d.module !== undefined) {
                 if (!this.scope.importNow) throw new Error("modules aren't supported here");
-                const ns = this.scope.importNow(source.module, source.modules) as Record<string, unknown>;
-                value = ns[source.export];
-                if (value === undefined) throw new Error(`${source.module} has no export ${JSON.stringify(source.export)}`);
-                // (Its style sheet, a file of the library, over one the export has.)
-                if (source.style !== undefined) {
-                    const render = typeof value === "function" ? value : isObject(value) ? (value as { render?: unknown }).render : undefined;
-                    value = { render, style: source.style };
-                }
+                const ns = this.scope.importNow(d.module.url, d.module.modules) as Record<string, unknown>;
+                render = ns[d.module.export];
+                if (render === undefined) throw new Error(`${d.module.url} has no export ${JSON.stringify(d.module.export)}`);
+            } else {
+                throw new Error("it says neither `render`, `base` nor `module`");
             }
-            if (typeof value === "function") {
-                return { render: value as Def["render"] };
-            }
-            if (isObject(value) && typeof value.render === "function") {
-                const style = typeof value.style === "string" ? value.style : undefined;
-                return { render: value.render as Def["render"], ...(style ? { style, sheet: sheetKey(style) } : {}) };
-            }
-            throw new Error("neither a function nor {render, style?}");
+            if (typeof render !== "function") throw new Error("its render is not a function");
+            return {
+                render: render as Def["render"],
+                ...(d.style ? { style: d.style, sheet: sheetKey(d.style) } : {}),
+                ...(d.params && Object.keys(d.params).length ? { params: d.params } : {}),
+            };
         } catch (err) {
             const message = `component ${name} does not load: ${errorText(err)}`;
             return {
@@ -533,6 +554,34 @@ export class Instance {
                 },
             };
         }
+    }
+
+    /** A component specialized: its base's render, its params over the base's, its style sheet
+     *  after the base's. */
+    private derive(name: string, baseName: string, d: Definition): Def {
+        if (this.deriving.has(name)) throw new Error(`base: a cycle (${[...this.deriving, name].join(" -> ")})`);
+        if (!this.sources.has(baseName)) throw new Error(`base: no component ${JSON.stringify(baseName)}`);
+        this.deriving.add(name);
+        let base: Def;
+        try {
+            base = this.def(baseName);
+        } finally {
+            this.deriving.delete(name);
+        }
+        const style = [base.style, d.style].filter((x) => x).join("\n") || undefined;
+        return {
+            render: base.render,
+            ...(style ? { style, sheet: style === base.style ? base.sheet : sheetKey(style) } : {}),
+            params: { ...base.params, ...d.params },
+            bases: [baseName, ...(base.bases ?? [])],
+        };
+    }
+
+    /** A node's params (its definition's defaults, then its `$component`'s), and its style
+     *  sheet (`$component`'s `style`: after its component's). */
+    private paramsFor(def: Def, spec: Spec): { params: JsonObject; css?: string } {
+        const { style, ...params } = spec.params;
+        return { params: { ...def.params, ...params }, ...(typeof style === "string" && style ? { css: style } : {}) };
     }
 
     /** What a component sees of a node: frozen, nested scopes as handles. */
@@ -584,13 +633,13 @@ export class Instance {
             }
             return { id, size };
         }
-        const def = this.def(spec.name);
+        const def = this.defFor(spec);
+        const { params, css: nodeCss } = this.paramsFor(def, spec);
         const r: Pass = {
             id, child, handlers: new Map(), kids: [], changed, visited, sheets, left: child.limit, own: 0, cut: false, seq: ++this.renders,
             prev: old && old.gen === this.gen && old.limit === child.limit ? old.memos : new Map(), next: new Map(), frames: [],
         };
-        const extra: { css?: string } = {};
-        const ctx = this.ctxFor(child, spec, local, extra);
+        const ctx = this.ctxFor(child, { name: spec.name, params }, local);
         let tree: VNode[];
         try {
             const result = def.render(this.expose(child.node, child.address === ""), ctx);
@@ -604,15 +653,15 @@ export class Instance {
             tree.push({ t: "div", p: { class: "buche-truncated" }, c: [`… cut here: more than ${child.limit} nodes`] });
             this.env.post({ type: "truncated", inst: this.id, boundary: id, limit: child.limit });
         }
-        // (Its sheet: its component's, and what this drawing added (`ctx.style`).)
-        const css = extra.css ? (def.style ? `${def.style}\n${extra.css}` : extra.css) : def.style;
-        const sheet = extra.css ? sheetKey(css!) : def.sheet;
+        // (Its sheet: its component's, then its node's.)
+        const css = [def.style, nodeCss].filter((x) => x).join("\n") || undefined;
+        const sheet = css === def.style ? def.sheet : sheetKey(css!);
         const out = `${sheet ?? ""}|${JSON.stringify(tree)}`;
         if (!old || old.out !== out || old.gen !== this.gen) {
             if (sheet && !this.env.sheetSent(sheet)) {
                 sheets[sheet] = css!;
             }
-            changed.push({ id, comp: spec.name, ...(sheet ? { sheet } : {}), tree });
+            changed.push({ id, comp: spec.name, ...(def.bases ? { bases: def.bases } : {}), ...(sheet ? { sheet } : {}), tree });
         }
         if (!old && this.aliases.has(id)) {
             this.firstDrawn.set(id, r.handlers);
@@ -862,7 +911,7 @@ export class Instance {
         return null;
     }
 
-    private ctxFor(child: Child, spec: Spec, local: Json | undefined, extra?: { css?: string }): unknown {
+    private ctxFor(child: Child, spec: Spec, local: Json | undefined): unknown {
         /** `render`'s arguments: a path (or a handle), then options: `{component, limit}`. */
         const markerOf = (args: unknown[]): Marker => {
             const last = args[args.length - 1];
@@ -988,15 +1037,6 @@ export class Instance {
             },
             send(message: unknown) {
                 commit({ message });
-            },
-            /** A style sheet for this drawing, after its component's (while rendering only: the
-             *  last one given stands). Each distinct sheet is kept by the page: for sheets that
-             *  change rarely (a node's own), not for animating (use `style` props for that). */
-            style(css: unknown) {
-                if (!extra || !self.rendering) {
-                    throw new Error("ctx.style: while rendering only");
-                }
-                extra.css = typeof css === "string" && css ? css : undefined;
             },
             /** Put text on the clipboard (honoured shortly after a user event, only). */
             copy(text: unknown) {
